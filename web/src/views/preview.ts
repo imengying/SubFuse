@@ -1,5 +1,5 @@
 /** 生成配置（预览）：选择订阅与目标客户端，实时调用后端预览接口查看输出。 */
-import { el } from '../ui/dom'
+import { el, ICONS } from '../ui/dom'
 import { asyncButton, badge, segmented } from '../ui/components'
 import { card } from '../ui/parts'
 import { apiErrorMessage, type ApiClient } from '../api'
@@ -112,6 +112,7 @@ export function renderPreview(
   const regenerateButton = asyncButton({
     label: '重新生成',
     variant: 'primary',
+    iconPath: ICONS.refresh,
     disabled: !hasProfiles,
     onClick: runPreview,
   })
@@ -215,7 +216,8 @@ export function renderPreview(
         ? el('div', { class: 'note note-warning', text: `告警：${view.result.warnings.slice(0, 3).join('；')}` })
         : null
 
-    for (const node of [stats, filteredNote, warningsNote, actions]) {
+    bodyHost.append(el('div', { class: 'row-wrap' }, stats, el('span', { class: 'spacer' }), actions))
+    for (const node of [filteredNote, warningsNote]) {
       if (node) bodyHost.append(node)
     }
     bodyHost.append(el('pre', { class: 'code-panel', text: view.result.content }))
@@ -226,7 +228,6 @@ export function renderPreview(
   return el(
     'div',
     { class: 'stack animate-page-in' },
-    el('div', { class: 'page-head' }, el('h1', { class: 'page-title', text: '生成配置' })),
-    card('预览', el('div', { class: 'stack' }, toolbar, bodyHost), '与 /sub/<token> 使用同一套解析与渲染逻辑'),
+    card('生成配置', el('div', { class: 'stack' }, toolbar, bodyHost), '与 /sub/<token> 使用同一套解析与渲染逻辑，可即时切换客户端格式。'),
   )
 }

@@ -1,11 +1,8 @@
 /**
- * 订阅分享弹窗：二维码 + 复制链接 + 打开链接 + 保存二维码 PNG + 安全提示。
- *
- * 二维码优先用短链（有短链时），因为短链更短、码更稀疏、易扫；
- * 原始 token 链接仍然完整展示并保留「复制」，方便已在用的客户端继续用。
+ * 订阅分享弹窗：SubBoost 风格居中二维码台面 + 订阅链接框 + 琥珀安全提示 + 底部操作栏。
  */
-import { el } from '../ui/dom'
-import { openDialog } from '../ui/components'
+import { el, ICONS } from '../ui/dom'
+import { button, note, openDialog } from '../ui/components'
 import { copyText } from '../ui/clipboard'
 import { toast } from '../ui/toast'
 import { qrDataUrl, qrSvgElement } from '../ui/qr-dom'
@@ -28,7 +25,7 @@ export function openShareDialog(profile: ProfileBundle): void {
   const linkPanel = el('div', { class: 'link-panel' })
   const targetSelect = el(
     'select',
-    { class: 'select' },
+    { class: 'select', attrs: { 'aria-label': '目标格式' } },
     ...TARGETS.map((t) => el('option', { text: t.label, attrs: { value: t.value } })),
   ) as HTMLSelectElement
   targetSelect.addEventListener('change', () => {
@@ -52,45 +49,38 @@ export function openShareDialog(profile: ProfileBundle): void {
     }
   }
 
-  const copyRow = el('div', { class: 'row-wrap' })
-  copyRow.append(
-    el('button', {
-      class: 'btn btn-sm btn-primary',
-      text: '复制链接',
-      attrs: { type: 'button' },
-      on: {
-        click: async () => {
-          const ok = await copyText(currentLink())
-          toast(ok ? '已复制订阅链接' : '复制失败，请手动复制', ok ? 'success' : 'danger')
-        },
+  const actionRow = el(
+    'div',
+    { class: 'qr-actions' },
+    button({
+      label: '保存二维码',
+      iconPath: ICONS.download,
+      onClick: () => {
+        const url = qrDataUrl(currentLink())
+        if (!url) {
+          toast('二维码生成失败', 'danger')
+          return
+        }
+        const a = el('a', {
+          attrs: { href: url, download: `subfuse-${profile.name || 'qr'}.png` },
+        }) as HTMLAnchorElement
+        document.body.append(a)
+        a.click()
+        a.remove()
       },
     }),
-    el('button', {
-      class: 'btn btn-sm',
-      text: '打开链接',
-      attrs: { type: 'button' },
-      on: {
-        click: () => window.open(currentLink(), '_blank', 'noopener,noreferrer'),
-      },
+    button({
+      label: '打开链接',
+      iconPath: ICONS.external,
+      onClick: () => { window.open(currentLink(), '_blank', 'noopener,noreferrer') },
     }),
-    el('button', {
-      class: 'btn btn-sm',
-      text: '保存二维码',
-      attrs: { type: 'button' },
-      on: {
-        click: () => {
-          const url = qrDataUrl(currentLink())
-          if (!url) {
-            toast('二维码生成失败', 'danger')
-            return
-          }
-          const a = el('a', {
-            attrs: { href: url, download: `subfuse-${profile.name || 'qr'}.png` },
-          }) as HTMLAnchorElement
-          document.body.append(a)
-          a.click()
-          a.remove()
-        },
+    button({
+      label: '复制链接',
+      variant: 'primary',
+      iconPath: ICONS.copy,
+      onClick: async () => {
+        const ok = await copyText(currentLink())
+        toast(ok ? '已复制订阅链接' : '复制失败，请手动复制', ok ? 'success' : 'danger')
       },
     }),
   )
@@ -98,22 +88,25 @@ export function openShareDialog(profile: ProfileBundle): void {
   const content = el(
     'div',
     { class: 'stack' },
-    el('div', { class: 'qr-frame' }, qrHost),
-    el('div', { class: 'muted text-2xs', text: profile.short_code ? '当前二维码指向短链（可单独轮换/吊销）' : '当前二维码指向订阅链接（含 token，请勿外传）' }),
-    el('div', { class: 'qr-target' }, targetSelect),
-    linkPanel,
-    copyRow,
-    el('div', {
-      class: 'text-2xs muted',
-      text: '提示：二维码与链接等价于订阅凭据，请只在可信设备上保存；泄露后立刻重置 Token 或吊销短链。',
-    }),
+    el('div', { class: 'qr-stage' }, el('div', { class: 'qr-frame' }, qrHost)),
+    el(
+      'div',
+      { class: 'field' },
+      el('span', { class: 'label-text', text: '订阅链接' }),
+      el('div', { class: 'qr-target' }, targetSelect),
+      linkPanel,
+      profile.short_code
+        ? el('span', { class: 'muted-45 text-2xs break-all', text: `原始链接：${subscriptionUrl(profile.token)}` })
+        : null,
+    ),
+    note('链接等同于访问凭据，拿到即可拉取订阅，请只分享给本人设备。', 'warning'),
+    actionRow,
   )
 
   openDialog({
-    title: `分享「${profile.name}」`,
-    description: '扫码导入客户端，或复制链接。',
+    title: `分享订阅 · ${profile.name}`,
+    description: '用手机客户端扫描二维码，或复制链接手动导入。',
     content,
-    actions: [{ label: '关闭', onClick: () => undefined }],
   })
 
   renderLink()

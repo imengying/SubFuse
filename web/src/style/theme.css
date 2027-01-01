@@ -1,7 +1,7 @@
 /*
- * SubFuse 主题令牌（移植自 subboost-worker-lite 的双主题设计）
+ * SubFuse 主题令牌（吸收 SubBoost-Worker-Lite 双主题设计系统）
  * ============================================================================
- * - 深浅两套主题块必须同时定义同名令牌，缺一不可（theme-tokens 自检会校验）。
+ * - 深浅两套主题块必须同时定义同名令牌，缺一不可（unit-web.test.ts 会校验）。
  * - 组件只用语义令牌，不写死颜色/字号。
  * - 前景刻度只留 6 档：fg / fg-80 / fg-70 / fg-60 / fg-45 / fg-35。
  * - 状态提示（warning / danger / success）成组：fg + bg + border。
@@ -14,25 +14,27 @@
   --page: #0a0a0a;
   --page-alt: #0a0a0f;
   --foreground: #ededed;
-  --page-glow: radial-gradient(ellipse at top, rgba(99, 102, 241, 0.15) 0%, transparent 50%);
+  --page-glow: radial-gradient(ellipse at top, rgba(99, 102, 241, 0.16) 0%, transparent 52%);
   --page-pattern: none;
 
   --surface: #141414;
-  --surface-subtle: #151515;
+  --surface-subtle: color-mix(in oklab, #fff 4%, transparent);
   --surface-raised: #1a1a1a;
-  --surface-popover: color-mix(in oklab, oklch(14.1% 0.005 285.823) 95%, transparent);
+  --surface-popover: color-mix(in oklab, oklch(14.1% 0.005 285.823) 96%, transparent);
   --card-border: color-mix(in oklab, #fff 12%, transparent);
-  --card-border-hover: color-mix(in oklab, #fff 20%, transparent);
+  --card-border-hover: color-mix(in oklab, var(--color-primary-500) 40%, transparent);
   --card-highlight: inset 0 1px 0 color-mix(in oklab, #fff 7%, transparent);
   --surface-shadow: var(--card-highlight), 0 1px 2px color-mix(in oklab, #000 45%, transparent),
     0 12px 32px -12px color-mix(in oklab, #000 65%, transparent);
   --card-shadow-hover: var(--card-highlight), 0 2px 4px color-mix(in oklab, #000 45%, transparent),
     0 20px 44px -14px color-mix(in oklab, #000 75%, transparent);
-  --popover-shadow: 0 25px 50px -12px color-mix(in oklab, #000 40%, transparent);
+  --popover-shadow: 0 25px 50px -12px color-mix(in oklab, #000 50%, transparent);
+  --glow-primary: color-mix(in oklab, var(--color-primary-500) 20%, transparent);
+  --glow-warning: color-mix(in oklab, var(--color-amber-500) 20%, transparent);
 
   /* 页头与移动端底栏：纯实心，不含 alpha */
   --header-bg: #000000;
-  --overlay: color-mix(in oklab, #000 70%, transparent);
+  --overlay: color-mix(in oklab, #000 72%, transparent);
 
   --ink: #fff;
   --shade: #000;
@@ -48,25 +50,31 @@
   --scrollbar-thumb: #262626;
   --scrollbar-thumb-hover: #737373;
   --focus-ring: color-mix(in oklab, var(--color-indigo-500) 50%, transparent);
-  --code-panel-bg: color-mix(in oklab, #fff 5%, transparent);
+  --code-panel-bg: #0b0d14;
   --code-panel-border: color-mix(in oklab, #fff 10%, transparent);
 
   --warning-note-fg: color-mix(in oklab, var(--color-amber-200) 90%, transparent);
   --warning-note-bg: color-mix(in oklab, var(--color-amber-500) 12%, transparent);
   --warning-note-border: color-mix(in oklab, var(--color-amber-500) 32%, transparent);
-  --danger-note-fg: color-mix(in oklab, var(--color-red-200) 70%, transparent);
+  --danger-note-fg: color-mix(in oklab, var(--color-red-200) 85%, transparent);
   --danger-note-bg: color-mix(in oklab, var(--color-red-500) 12%, transparent);
   --danger-note-border: color-mix(in oklab, var(--color-red-500) 32%, transparent);
   --success-note-fg: color-mix(in oklab, var(--color-green-200) 90%, transparent);
   --success-note-bg: color-mix(in oklab, var(--color-green-500) 12%, transparent);
   --success-note-border: color-mix(in oklab, var(--color-green-500) 32%, transparent);
 
-  --btn-primary-bg: #4f46e5;
-  --btn-primary-bg-hover: #6366f1;
-  --btn-primary-bg-active: #4338ca;
-  --btn-primary-border: color-mix(in oklab, #818cf8 55%, transparent);
-  --btn-primary-border-hover: color-mix(in oklab, #a5b4fc 75%, transparent);
+  --bar-ok: var(--color-primary-500);
+  --bar-ok-accent: var(--color-indigo-400);
+
+  /* SubBoost 标志性按钮：深色下通透靛蓝填充 + 亮靛蓝描边 + 轻柔光晕 */
+  --btn-primary-bg: color-mix(in oklab, var(--color-primary-500) 20%, transparent);
+  --btn-primary-bg-hover: color-mix(in oklab, var(--color-primary-500) 30%, transparent);
+  --btn-primary-bg-active: color-mix(in oklab, var(--color-primary-500) 40%, transparent);
+  --btn-primary-border: color-mix(in oklab, var(--color-primary-500) 50%, transparent);
+  --btn-primary-border-hover: color-mix(in oklab, var(--color-primary-400) 70%, transparent);
   --btn-primary-fg: #fff;
+  --btn-primary-shadow: 0 10px 15px -3px color-mix(in oklab, var(--color-primary-500) 12%, transparent),
+    0 4px 6px -4px color-mix(in oklab, var(--color-primary-500) 12%, transparent);
 
   --btn-danger-bg: color-mix(in oklab, var(--color-red-500) 20%, transparent);
   --btn-danger-bg-hover: color-mix(in oklab, var(--color-red-500) 30%, transparent);
@@ -78,12 +86,13 @@
   --btn-outline-bg: color-mix(in oklab, #fff 5%, transparent);
   --btn-outline-bg-hover: color-mix(in oklab, #fff 10%, transparent);
   --btn-outline-bg-active: color-mix(in oklab, #fff 15%, transparent);
-  --btn-outline-border: color-mix(in oklab, #fff 15%, transparent);
-  --btn-outline-fg: color-mix(in oklab, #fff 70%, transparent);
+  --btn-outline-border: color-mix(in oklab, #fff 14%, transparent);
+  --btn-outline-fg: color-mix(in oklab, #fff 78%, transparent);
   --btn-outline-fg-hover: #fff;
+  --btn-outline-shadow: 0 0 #0000;
 
   --field-bg: color-mix(in oklab, #fff 5%, transparent);
-  --field-border: color-mix(in oklab, #fff 10%, transparent);
+  --field-border: color-mix(in oklab, #fff 12%, transparent);
   --selected-bg: color-mix(in oklab, var(--color-primary-500) 20%, transparent);
   --selected-border: color-mix(in oklab, var(--color-primary-500) 50%, transparent);
   --selected-fg: #fff;
@@ -93,9 +102,11 @@
   --seg-active-bg: color-mix(in oklab, var(--color-primary-500) 42%, var(--surface-raised));
   --seg-active-border: color-mix(in oklab, var(--color-primary-500) 55%, transparent);
   --seg-active-fg: #fff;
+  --seg-active-shadow: inset 0 1px 0 color-mix(in oklab, #fff 12%, transparent),
+    0 8px 24px -10px color-mix(in oklab, var(--color-primary-500) 65%, transparent);
 
-  --switch-on-bg: color-mix(in oklab, var(--color-primary-500) 60%, transparent);
-  --switch-on-border: color-mix(in oklab, var(--color-primary-500) 50%, transparent);
+  --switch-on-bg: color-mix(in oklab, var(--color-primary-500) 65%, transparent);
+  --switch-on-border: color-mix(in oklab, var(--color-primary-500) 55%, transparent);
   --switch-off-bg: color-mix(in oklab, #fff 20%, transparent);
   --switch-off-border: color-mix(in oklab, #fff 20%, transparent);
 
@@ -128,7 +139,6 @@
   --color-sky-300: oklch(82.8% 0.111 230.318);
   --color-emerald-100: oklch(95% 0.052 163.051);
 
-  /* 协议徽标色系（移植自 subboost ProtocolBadge 的 10 组色相） */
   --proto-blue: oklch(62% 0.19 260);
   --proto-blue-fg: oklch(88% 0.06 260);
   --proto-purple: oklch(60% 0.22 300);
@@ -163,18 +173,20 @@
     radial-gradient(460px 220px at 62% 6%, rgba(16, 185, 129, 0.1), transparent 70%);
   --page-pattern: radial-gradient(rgba(37, 99, 235, 0.14) 1px, transparent 1.3px);
 
-  --surface: #fff;
-  --surface-subtle: #fff;
-  --surface-raised: #fff;
+  --surface: #ffffff;
+  --surface-subtle: color-mix(in oklab, #1e3a6e 3.5%, #ffffff);
+  --surface-raised: #ffffff;
   --surface-popover: rgba(255, 255, 255, 0.98);
   --card-border: #d3dce9;
-  --card-border-hover: #b8c7db;
+  --card-border-hover: color-mix(in oklab, #2563eb 38%, #d3dce9);
   --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --surface-shadow: var(--card-highlight), 0 1px 2px rgba(15, 23, 42, 0.06),
     0 6px 14px -8px rgba(15, 23, 42, 0.12), 0 18px 40px -20px rgba(15, 23, 42, 0.22);
   --card-shadow-hover: var(--card-highlight), 0 2px 4px rgba(15, 23, 42, 0.08),
     0 10px 22px -12px rgba(15, 23, 42, 0.16), 0 28px 56px -24px rgba(37, 99, 235, 0.3);
   --popover-shadow: 0 20px 40px -16px rgba(15, 23, 42, 0.28);
+  --glow-primary: color-mix(in oklab, var(--color-primary-500) 14%, transparent);
+  --glow-warning: color-mix(in oklab, var(--color-amber-500) 24%, transparent);
 
   --header-bg: #ffffff;
   --overlay: rgba(15, 23, 42, 0.35);
@@ -206,12 +218,17 @@
   --success-note-bg: color-mix(in oklab, var(--color-green-500) 12%, transparent);
   --success-note-border: color-mix(in oklab, var(--color-green-500) 40%, transparent);
 
-  --btn-primary-bg: #2563eb;
-  --btn-primary-bg-hover: #1d4ed8;
-  --btn-primary-bg-active: #1e40af;
+  --bar-ok: var(--color-primary-600);
+  --bar-ok-accent: var(--color-indigo-500);
+
+  /* SubBoost 浅色标志性主按钮：干净白底 + 品牌蓝描边 + 品牌蓝文字 */
+  --btn-primary-bg: #ffffff;
+  --btn-primary-bg-hover: #f4f6fa;
+  --btn-primary-bg-active: #e6edfb;
   --btn-primary-border: #2563eb;
   --btn-primary-border-hover: #1d4ed8;
-  --btn-primary-fg: #ffffff;
+  --btn-primary-fg: #2563eb;
+  --btn-primary-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
 
   --btn-danger-bg: #fef2f2;
   --btn-danger-bg-hover: #fee2e2;
@@ -220,14 +237,15 @@
   --btn-danger-border-hover: #f87171;
   --btn-danger-fg: #b91c1c;
 
-  --btn-outline-bg: #fff;
+  --btn-outline-bg: #ffffff;
   --btn-outline-bg-hover: #f4f6fa;
   --btn-outline-bg-active: #e9edf4;
   --btn-outline-border: #d5ddea;
   --btn-outline-fg: #334155;
   --btn-outline-fg-hover: #0f172a;
+  --btn-outline-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
 
-  --field-bg: #fff;
+  --field-bg: #ffffff;
   --field-border: #d5ddea;
   --selected-bg: rgba(37, 99, 235, 0.08);
   --selected-border: #2563eb;
@@ -235,9 +253,11 @@
 
   --seg-track-bg: #eef2f8;
   --seg-track-border: #e3e8f2;
-  --seg-active-bg: color-mix(in oklab, var(--color-primary-500) 14%, #fff);
+  --seg-active-bg: color-mix(in oklab, var(--color-primary-500) 14%, #ffffff);
   --seg-active-border: color-mix(in oklab, var(--color-primary-500) 30%, transparent);
   --seg-active-fg: var(--color-primary-700);
+  --seg-active-shadow: 0 1px 3px rgba(15, 23, 42, 0.06),
+    0 6px 16px -8px color-mix(in oklab, var(--color-primary-500) 45%, transparent);
 
   --switch-on-bg: #2563eb;
   --switch-on-border: #2563eb;

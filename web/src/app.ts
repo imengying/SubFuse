@@ -1,5 +1,5 @@
 /**
- * 应用外壳：登录态检查、页头、导航（桌面顶部 / 移动底栏互斥）、主题切换、页面路由。
+ * 应用外壳：登录态检查、单行页头（Logo + 导航菜单同行）、移动端底栏、主题切换、页面路由。
  */
 import { brandLogo, clear, el, icon, ICONS, mount } from './ui/dom'
 import { button } from './ui/components'
@@ -111,19 +111,36 @@ export function bootApp(root: HTMLElement): void {
     navigate('preview')
   }
 
+  function navCount(id: PageId): number | null {
+    if (!state) return null
+    if (id === 'sources' && state.sources.length > 0) return state.sources.length
+    if (id === 'subscriptions' && state.profiles.length > 0) return state.profiles.length
+    return null
+  }
+
   function renderHeader(): HTMLElement {
     const brand = el(
       'div',
       { class: 'brand' },
-      brandLogo(26),
+      brandLogo(28),
       el('span', { text: state?.appName ?? appName }),
     )
 
+    // 桌面端 Logo 与导航菜单保持单行，但采用 SubBoost 风格图标 + 计数胶囊 + 发光选中态
     const topNav = el('nav', { class: 'top-nav', attrs: { 'aria-label': '主导航' } })
     for (const item of NAV) {
-      const button = el('button', { text: item.label, attrs: { type: 'button', 'aria-current': page === item.id ? 'page' : undefined } })
-      button.addEventListener('click', () => navigate(item.id))
-      topNav.append(button)
+      const count = navCount(item.id)
+      const btn = el(
+        'button',
+        {
+          attrs: { type: 'button', 'aria-current': page === item.id ? 'page' : undefined },
+        },
+        icon(item.icon, 15),
+        el('span', { text: item.label }),
+        count !== null ? el('span', { class: 'nav-count', text: String(count) }) : null,
+      )
+      btn.addEventListener('click', () => navigate(item.id))
+      topNav.append(btn)
     }
 
     const themeToggle = button({
@@ -156,7 +173,7 @@ export function bootApp(root: HTMLElement): void {
     })
     logout.classList.add('btn-quiet', 'btn-icon')
 
-    const head = el(
+    return el(
       'header',
       { class: 'header' },
       el(
@@ -165,20 +182,29 @@ export function bootApp(root: HTMLElement): void {
         brand,
         topNav,
         el('span', { class: 'spacer' }),
-        themeToggle,
-        logout,
+        el('div', { class: 'header-actions' }, themeToggle, logout),
       ),
     )
-    return head
   }
 
   function renderBottomNav(): HTMLElement {
     const nav = el('nav', { class: 'bottom-nav', attrs: { 'aria-label': '主导航' } })
     for (const item of NAV) {
-      const btn = el('button', {
-        attrs: { type: 'button', 'aria-current': page === item.id ? 'page' : undefined, 'aria-label': item.label },
-      })
-      btn.append(icon(item.icon, 20), el('span', { text: item.label }))
+      const count = navCount(item.id)
+      const iconWrap = el(
+        'span',
+        { class: 'bottom-nav-icon' },
+        icon(item.icon, 19),
+        count !== null ? el('span', { class: 'bottom-nav-badge', text: String(count) }) : null,
+      )
+      const btn = el(
+        'button',
+        {
+          attrs: { type: 'button', 'aria-current': page === item.id ? 'page' : undefined, 'aria-label': item.label },
+        },
+        iconWrap,
+        el('span', { text: item.label }),
+      )
       btn.addEventListener('click', () => navigate(item.id))
       nav.append(btn)
     }
@@ -193,7 +219,6 @@ export function bootApp(root: HTMLElement): void {
       case 'sources':
         return renderSources(api, state, reload)
       case 'nodes':
-        // 每次渲染前同步最新节点
         nodesView.nodes = nodes
         return renderNodes(api, state, nodesView, reload)
       case 'subscriptions':
@@ -203,6 +228,13 @@ export function bootApp(root: HTMLElement): void {
       case 'settings':
         return renderSettings(api, reload)
     }
+  }
+
+  function renderFooter(): HTMLElement {
+    return el('footer', {
+      class: 'app-footer',
+      text: `${state?.appName ?? appName} · Cloudflare Workers + D1 + Rust WASM`,
+    })
   }
 
   function render(): void {
@@ -221,7 +253,7 @@ export function bootApp(root: HTMLElement): void {
     clear(root)
     root.append(
       renderHeader(),
-      el('main', { class: 'main' }, renderPage()),
+      el('main', { class: 'main' }, renderPage(), renderFooter()),
       renderBottomNav(),
     )
   }

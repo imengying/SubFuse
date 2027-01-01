@@ -1,5 +1,5 @@
 /** 基础组件：按钮、对话框、提示条、空状态、徽标、开关、分段控件。 */
-import { el, icon } from './dom'
+import { el, icon, ICONS } from './dom'
 import { protocolClass } from './format'
 
 // ---------------------------------------------------------------------------
@@ -191,14 +191,25 @@ export function openDialog(options: DialogOptions): { close: () => void; dialog:
     class: 'dialog',
     attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': options.title },
   })
-  dialog.append(el('h2', { class: 'dialog-title', text: options.title }))
-  if (options.description) dialog.append(el('p', { class: 'dialog-desc', text: options.description }))
-  if (options.content) dialog.append(options.content)
-
   const close = () => {
     overlay.remove()
     document.removeEventListener('keydown', onKey)
   }
+  const closeBtn = el(
+    'button',
+    {
+      class: 'icon-act dialog-close',
+      attrs: { type: 'button', title: '关闭', 'aria-label': '关闭对话框' },
+      on: { click: close },
+    },
+    icon(ICONS.x, 16),
+  )
+  dialog.append(
+    el('div', { class: 'dialog-head' }, el('h2', { class: 'dialog-title', text: options.title }), closeBtn),
+  )
+  if (options.description) dialog.append(el('p', { class: 'dialog-desc', text: options.description }))
+  if (options.content) dialog.append(options.content)
+
   const onKey = (event: KeyboardEvent) => {
     if (event.key === 'Escape') close()
   }

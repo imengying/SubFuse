@@ -1,6 +1,6 @@
 /** 节点池：筛选/搜索、节点编辑、手工导入、级联清理预览与执行。 */
-import { el } from '../ui/dom'
-import { badge, field, note, openDialog, protocolBadge, textareaInput, textInput } from '../ui/components'
+import { el, icon, ICONS } from '../ui/dom'
+import { badge, button, field, note, openDialog, protocolBadge, textareaInput, textInput } from '../ui/components'
 import { card } from '../ui/parts'
 import { statusLabel } from '../ui/format'
 import { apiErrorMessage, type ApiClient } from '../api'
@@ -211,12 +211,15 @@ export function renderNodes(
         el(
           'div',
           { class: 'list-item-actions' },
-          el('button', {
-            class: 'btn btn-sm',
-            text: '编辑',
-            attrs: { type: 'button' },
-            on: { click: () => openEditNode(api, node, () => reload()) },
-          }),
+          el(
+            'button',
+            {
+              class: 'icon-act',
+              attrs: { type: 'button', title: '编辑节点', 'aria-label': `编辑 ${node.display_name ?? node.name}` },
+              on: { click: () => openEditNode(api, node, () => reload()) },
+            },
+            icon(ICONS.edit, 15),
+          ),
         ),
       )
     })
@@ -298,11 +301,11 @@ export function renderNodes(
     })
   }
 
-  const importButton = el('button', {
-    class: 'btn btn-primary',
-    text: '导入节点',
-    attrs: { type: 'button' },
-    on: { click: openImport },
+  const importButton = button({
+    label: '导入节点',
+    variant: 'primary',
+    iconPath: ICONS.upload,
+    onClick: openImport,
   })
 
   const toolbar = el(
@@ -333,7 +336,8 @@ export function renderNodes(
   return el(
     'div',
     { class: 'stack animate-page-in' },
-    el('div', { class: 'page-head' }, el('h1', { class: 'page-title', text: '节点池' }), importButton),
-    card('节点列表', el('div', { class: 'stack' }, toolbar, listHost), '按源与状态筛选；批量操作会先展示级联影响面'),
+    card('节点池', el('div', { class: 'stack' }, toolbar, listHost), '按源与状态筛选；批量操作会先预览级联影响面。', {
+      action: importButton,
+    }),
   )
 }

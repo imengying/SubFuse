@@ -145,13 +145,15 @@ body::before {
  * ------------------------------------------------------------------------- */
 
 .card {
+  position: relative;
+  overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--card-border);
-  border-radius: 14px;
+  border-radius: 16px;
   box-shadow: var(--surface-shadow);
   padding: 20px;
   /* 只过渡边框色，不把 box-shadow 放进过渡（大范围模糊阴影每帧重算会「喘」） */
-  transition: border-color 150ms ease;
+  transition: border-color 200ms ease;
 }
 @media (hover: hover) {
   .card:hover {
@@ -161,16 +163,15 @@ body::before {
 
 .card-head {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
   margin-bottom: 14px;
 }
 @media (min-width: 640px) {
   .card-head {
-    flex-direction: row;
     align-items: center;
-    justify-content: space-between;
-    gap: 16px;
   }
 }
 .card-title {
@@ -224,6 +225,7 @@ body::before {
   background: var(--btn-primary-bg);
   border-color: var(--btn-primary-border);
   color: var(--btn-primary-fg);
+  box-shadow: var(--btn-primary-shadow);
 }
 .btn-primary:hover {
   background: var(--btn-primary-bg-hover);
@@ -693,14 +695,19 @@ body::before {
   }
 }
 .top-nav button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-height: 34px;
   padding: 6px 12px;
-  border-radius: 9px;
+  border-radius: 10px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--fg-60);
   font-size: 13px;
+  font-weight: 500;
   font-family: inherit;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
 }
@@ -712,7 +719,26 @@ body::before {
   background: var(--seg-active-bg);
   border-color: var(--seg-active-border);
   color: var(--seg-active-fg);
+  box-shadow: var(--seg-active-shadow);
   font-weight: 600;
+}
+.nav-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ink) 10%, transparent);
+  color: var(--fg-60);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.top-nav button[aria-current='page'] .nav-count {
+  background: color-mix(in oklab, var(--seg-active-fg) 16%, transparent);
+  color: var(--seg-active-fg);
 }
 
 .main {
@@ -1444,4 +1470,461 @@ body::before {
 }
 .member-picker label:hover {
   background: color-mix(in oklab, var(--ink) 5%, transparent);
+}
+
+/* ---------------------------------------------------------------------------
+ * SubBoost 风格升级：聚光灯卡、仪表板横幅/4 KPI/进度条/源健康、图标操作、页脚
+ * ------------------------------------------------------------------------- */
+
+.spotlight-glow {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: var(--spotlight-opacity, 0);
+  background: radial-gradient(
+    420px circle at var(--spotlight-x, 50%) var(--spotlight-y, 50%),
+    var(--spotlight-color, var(--glow-primary)),
+    transparent 62%
+  );
+  transition: opacity 280ms ease;
+}
+.spotlight-content {
+  position: relative;
+  z-index: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spotlight-glow {
+    display: none;
+  }
+}
+
+.card-title-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.card-head-text {
+  min-width: 0;
+}
+
+.accent-primary {
+  color: var(--color-primary-300);
+}
+.accent-indigo {
+  color: var(--color-indigo-300);
+}
+.accent-success {
+  color: var(--success-note-fg);
+}
+.accent-danger {
+  color: var(--danger-note-fg);
+}
+.accent-muted {
+  color: var(--fg-45);
+}
+
+/* 协议徽标升级：SubBoost 风格圆角矩形 + 大写等宽 */
+.badge[class*='proto-'] {
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+/* 顶栏右侧动作组 */
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 移动端底栏计数角标 */
+.bottom-nav-icon {
+  position: relative;
+  display: inline-flex;
+}
+.bottom-nav-badge {
+  position: absolute;
+  top: -5px;
+  right: -10px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--color-primary-500);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+/* 仪表板顶部状态横幅卡 */
+.hero-card {
+  padding: 18px 20px;
+}
+.hero-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+@media (min-width: 640px) {
+  .hero-layout {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+.hero-info {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.hero-badge {
+  gap: 5px;
+}
+.hero-heading {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+@media (min-width: 640px) {
+  .hero-heading {
+    font-size: 24px;
+  }
+}
+.hero-meta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: var(--fg-45);
+}
+.hero-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.hero-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+@media (min-width: 640px) {
+  .hero-actions {
+    flex-direction: row;
+    align-items: center;
+  }
+}
+
+/* 仪表板 4 列 KPI 卡片 */
+.stats-grid-4 {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (min-width: 960px) {
+  .stats-grid-4 {
+    gap: 16px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.stat-card {
+  padding: 0;
+}
+.stat-btn {
+  width: 100%;
+  display: grid;
+  gap: 8px;
+  padding: 16px 18px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.stat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.stat-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-45);
+}
+.stat-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.stat-value {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+}
+.stat-hint {
+  font-size: 11px;
+  color: var(--fg-45);
+  line-height: 1.4;
+}
+
+/* 协议分布横向进度条 */
+.proto-list {
+  display: grid;
+  gap: 14px;
+}
+.proto-row {
+  display: grid;
+  gap: 7px;
+}
+.proto-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.proto-track {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ink) 10%, transparent);
+  overflow: hidden;
+}
+.proto-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--bar-ok), var(--bar-ok-accent));
+  transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 源健康列表 */
+.health-list {
+  display: grid;
+  gap: 8px;
+}
+.health-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-subtle);
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+.health-row:hover {
+  border-color: var(--card-border-hover);
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+}
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.dot-ok {
+  background: var(--success-note-fg);
+}
+.dot-danger {
+  background: var(--danger-note-fg);
+}
+.dot-muted {
+  background: var(--fg-35);
+}
+.health-main {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: grid;
+  gap: 2px;
+}
+.health-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg-80);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.health-sub {
+  font-size: 11px;
+  color: var(--fg-45);
+}
+.health-err {
+  font-size: 11px;
+  color: var(--danger-note-fg);
+}
+
+/* 快捷操作 3 列网格 */
+.quick-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 1fr;
+}
+@media (min-width: 640px) {
+  .quick-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.quick-grid .btn {
+  width: 100%;
+  min-height: 40px;
+}
+
+/* 行内图标操作按钮（SubBoost 极简风格） */
+.icon-act {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-60);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+.icon-act:hover {
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+  color: var(--fg);
+}
+.icon-act-danger:hover {
+  background: var(--danger-note-bg);
+  border-color: var(--danger-note-border);
+  color: var(--danger-note-fg);
+}
+
+/* 订阅卡片精炼结构 */
+.sub-card-block {
+  display: grid;
+  gap: 10px;
+}
+.sub-url {
+  font-size: 12px;
+  color: var(--fg-60);
+  user-select: all;
+}
+.sub-url-short {
+  color: var(--color-primary-300);
+}
+.sub-quick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.sub-icon-actions {
+  gap: 4px;
+}
+
+/* 分享二维码台面（SubBoost 风格） */
+.qr-stage {
+  display: flex;
+  justify-content: center;
+  padding: 20px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-subtle);
+}
+.qr-actions {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 1fr;
+}
+@media (min-width: 520px) {
+  .qr-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.qr-actions .btn {
+  width: 100%;
+}
+
+/* 登录页居中升级（匹配 SubBoost TokenGate 比例，保留无副标题与居中 Logo） */
+.login-column {
+  width: min(410px, 100%);
+  display: grid;
+  gap: 24px;
+}
+.login-brand {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin-bottom: 0;
+  text-align: center;
+}
+.login-card {
+  width: 100%;
+  padding: 26px 24px;
+}
+.login-fields {
+  display: grid;
+  gap: 16px;
+}
+.login-card .input {
+  min-height: 44px;
+  border-radius: 11px;
+}
+.login-submit {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 11px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* 对话框顶部标题栏与关闭按钮 */
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.dialog-head .dialog-title {
+  margin: 0;
+}
+.dialog-close {
+  flex-shrink: 0;
+  margin-right: -6px;
+}
+
+/* 列表行与对话框精炼圆角与留白（对齐 SubBoost 质感） */
+.list-item {
+  padding: 12px 14px;
+  border-radius: 12px;
+}
+
+/* 简洁底部页脚 */
+.app-footer {
+  margin-top: 32px;
+  padding: 8px 0 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--fg-35);
 }

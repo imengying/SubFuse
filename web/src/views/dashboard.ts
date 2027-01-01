@@ -1,6 +1,6 @@
-/** 仪表板：源/节点/订阅概览 + 节点分布 + 最近刷新 + 全部刷新。 */
-import { el } from '../ui/dom'
-import { asyncButton, badge, card, emptyState } from '../ui/parts'
+/** 仪表板：SubBoost 风格顶部状态横幅 + 4 卡 KPI + 协议进度条 + 源健康 + 快捷操作。 */
+import { el, icon, ICONS } from '../ui/dom'
+import { asyncButton, attachSpotlight, badge, button, card, emptyState } from '../ui/parts'
 import { protocolBadge } from '../ui/components'
 import { formatRelative } from '../ui/format'
 import { summarizeUsage } from '../ui/usage'
@@ -21,24 +21,29 @@ export function renderDashboard(
   navigate: (page: string) => void,
 ): HTMLElement {
   const { state, nodes } = data
+  const enabledSources = state.sources.filter((s) => s.enabled === 1)
+  const remoteSources = state.sources.filter((s) => s.kind === 'remote')
+  const manualSources = state.sources.filter((s) => s.kind === 'manual')
+  const failedSources = state.sources.filter((s) => s.enabled === 1 && s.last_error && s.last_error.length > 0)
   const activeNodes = nodes.filter((n) => n.status === 'active')
   const staleNodes = nodes.filter((n) => n.status === 'stale')
   const disabledNodes = nodes.filter((n) => n.status === 'disabled')
   const enabledProfiles = state.profiles.filter((p) => p.enabled)
 
+  const latestRefreshAt = state.sources.reduce<number | null>((acc, s) => {
+    if (!s.last_refresh_at) return acc
+    return acc === null || s.last_refresh_at > acc ? s.last_refresh_at : acc
+  }, null)
+
   const protocolCounts = new Map<string, number>()
   for (const node of activeNodes) {
     protocolCounts.set(node.protocol, (protocolCounts.get(node.protocol) ?? 0) + 1)
   }
-  const sourceCounts = new Map<string, number>()
-  for (const node of activeNodes) {
-    const name = node.source_name ?? `源 #${node.source_id}`
-    sourceCounts.set(name, (sourceCounts.get(name) ?? 0) + 1)
-  }
 
   const refreshAll = asyncButton({
-    label: '刷新全部源',
-    iconPath: 'M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6',
+    label: '立即刷新',
+    variant: 'primary',
+    iconPath: ICONS.refresh,
     pendingLabel: '刷新中…',
     onClick: async () => {
       try {
@@ -56,114 +61,190 @@ export function renderDashboard(
     },
   })
 
-  const statCard = (label: string, value: string, hint?: string): HTMLElement =>
+  // 顶部状态横幅卡
+  const health =
+    failedSources.length > 0
+      ? { label: '需要处理', tone: 'danger' as const, iconPath: ICONS.alertCircle }
+      : state.sources.length === 0
+        ? { label: '待配置', tone: 'default' as const, iconPath: ICONS.sparkles }
+        : { label: '运行正常', tone: 'ok' as const, iconPath: ICONS.checkCircle }
+
+  const healthPill = el(
+    'span',
+    { class: `badge ${health.tone !== 'default' ? `badge-${health.tone}` : ''} hero-badge` },
+    icon(health.iconPath, 12),
+    el('span', { text: health.label }),
+  )
+
+  const heroTitle =
+    enabledSources.length > 0
+      ? `${enabledSources.length} 个源正在供节点`
+      : state.sources.length > 0
+        ? '所有上游源均已停用'
+        : '先添加一个源开始聚合'
+
+  const heroMeta = el(
+    'p',
+    { class: 'hero-meta' },
+    el('span', { class: 'hero-meta-item' }, icon(ICONS.clock, 13), el('span', { text: `最近刷新 ${formatRelative(latestRefreshAt)}` })),
+    el('span', { text: `远端 ${remoteSources.length} / 手工 ${manualSources.length}` }),
+    el('span', { text: `可用节点 ${activeNodes.length}` }),
+  )
+
+  const gotoSubs = el(
+    'button',
+    {
+      class: 'btn',
+      attrs: { type: 'button' },
+      on: { click: () => navigate('subscriptions') },
+    },
+    el('span', { text: '订阅链接' }),
+    icon(ICONS.arrowRight, 15),
+  )
+
+  const heroCard = el(
+    'section',
+    { class: 'card hero-card' },
     el(
       'div',
-      { class: 'card' },
-      el('div', { class: 'muted text-xs', text: label }),
-      el('div', { text: value, class: 'stat-value' }),
-      hint ? el('div', { class: 'muted-45 text-2xs', text: hint }) : null,
+      { class: 'spotlight-content hero-layout' },
+      el(
+        'div',
+        { class: 'hero-info' },
+        el('div', { class: 'row-wrap' }, healthPill, el('span', { class: 'muted-45 text-xs', text: state.appName || 'SubFuse' })),
+        el('h1', { class: 'hero-heading', text: heroTitle }),
+        heroMeta,
+      ),
+      el('div', { class: 'hero-actions' }, refreshAll, gotoSubs),
+    ),
+  )
+  attachSpotlight(heroCard, failedSources.length > 0 ? 'var(--glow-warning)' : undefined)
+
+  // 4 张 KPI 指标卡（可点击直达对应管理页）
+  const statCard = (opts: {
+    label: string
+    value: number
+    hint: string
+    iconPath: string
+    accentClass: string
+    targetPage: string
+  }): HTMLElement => {
+    const inner = el(
+      'button',
+      {
+        class: 'spotlight-content stat-btn',
+        attrs: { type: 'button' },
+        on: { click: () => navigate(opts.targetPage) },
+      },
+      el(
+        'div',
+        { class: 'stat-head' },
+        el('span', { class: 'stat-label', text: opts.label }),
+        el('span', { class: `stat-icon ${opts.accentClass}` }, icon(opts.iconPath, 18)),
+      ),
+      el('div', { class: 'stat-value', text: String(opts.value) }),
+      el('div', { class: 'stat-hint', text: opts.hint }),
     )
+    const box = el('div', { class: 'card stat-card' }, inner)
+    attachSpotlight(box)
+    return box
+  }
 
   const stats = el(
     'div',
-    { class: 'grid stats-grid' },
-    statCard('上游源', String(state.sources.length), `${state.sources.filter((s) => s.enabled === 1).length} 个启用`),
-    statCard('活跃节点', String(activeNodes.length), `失效 ${staleNodes.length} · 停用 ${disabledNodes.length}`),
-    statCard('订阅链接', String(state.profiles.length), `${enabledProfiles.length} 个启用`),
+    { class: 'stats-grid-4' },
+    statCard({
+      label: '源',
+      value: state.sources.length,
+      hint: `${enabledSources.length} 启用 · ${remoteSources.length} 远端 / ${manualSources.length} 手工`,
+      iconPath: ICONS.server,
+      accentClass: 'accent-primary',
+      targetPage: 'sources',
+    }),
+    statCard({
+      label: '订阅链接',
+      value: state.profiles.length,
+      hint: `${enabledProfiles.length} 条已启用`,
+      iconPath: ICONS.link,
+      accentClass: 'accent-indigo',
+      targetPage: 'subscriptions',
+    }),
+    statCard({
+      label: '可用节点',
+      value: activeNodes.length,
+      hint: staleNodes.length > 0 || disabledNodes.length > 0
+        ? `失效 ${staleNodes.length} · 停用 ${disabledNodes.length}`
+        : '来自启用源的活跃节点',
+      iconPath: ICONS.nodes,
+      accentClass: 'accent-success',
+      targetPage: 'nodes',
+    }),
+    statCard({
+      label: '刷新失败源',
+      value: failedSources.length,
+      hint: failedSources.length > 0 ? '点击前往源管理查看错误' : '上次刷新全部成功',
+      iconPath: ICONS.gauge,
+      accentClass: failedSources.length > 0 ? 'accent-danger' : 'accent-muted',
+      targetPage: 'sources',
+    }),
   )
 
-  const protocolList =
-    protocolCounts.size === 0
-      ? emptyState('还没有活跃节点', '先去「源管理」添加源并刷新，或在「节点池」手工导入。')
+  // 左卡：协议分布（SubBoost 风格彩色横向进度条）
+  const totalActive = activeNodes.length
+  const sortedProtocols = [...protocolCounts.entries()].sort((a, b) => b[1] - a[1])
+  const protocolBody =
+    sortedProtocols.length === 0
+      ? emptyState('还没有节点数据', '在「源管理」添加源或手工导入节点后即可查看协议分布。')
       : el(
           'div',
-          { class: 'list' },
-          ...[...protocolCounts.entries()]
-            .sort((a, b) => b[1] - a[1])
-            .map(([protocol, count]) =>
-              el(
-                'div',
-                { class: 'list-item' },
-                el(
-                  'div',
-                  { class: 'row-wrap' },
-                  protocolBadge(protocol),
-                  el('span', { class: 'spacer' }),
-                  el('span', { class: 'mono text-xs muted', text: `${count} 个` }),
-                ),
-              ),
-            ),
-        )
-
-  const sourceList =
-    sourceCounts.size === 0
-      ? emptyState('还没有节点来源', '添加一个上游订阅源后刷新即可。')
-      : el(
-          'div',
-          { class: 'list' },
-          ...[...sourceCounts.entries()]
-            .sort((a, b) => b[1] - a[1])
-            .map(([name, count]) =>
-              el(
-                'div',
-                { class: 'list-item' },
-                el(
-                  'div',
-                  { class: 'row-wrap' },
-                  el('span', { class: 'break-words', text: name }),
-                  el('span', { class: 'spacer' }),
-                  el('span', { class: 'mono text-xs muted', text: `${count} 个` }),
-                ),
-              ),
-            ),
-        )
-
-  const profileSummary =
-    state.profiles.length === 0
-      ? emptyState('还没有订阅链接', '创建订阅链接后，客户端即可通过 /sub/<token> 拉取配置。')
-      : el(
-          'div',
-          { class: 'list' },
-          ...state.profiles.map((profile) => {
-            const status = profile.enabled ? badge('启用', 'ok') : badge('停用', 'danger')
-            const encrypt =
-              profile.encrypt_mode === 'none'
-                ? badge('明文', 'default')
-                : badge(profile.encrypt_mode === 'age_x25519' ? 'age 公钥' : 'age 口令', 'primary')
-            const btn = el('button', {
-              class: 'btn btn-sm',
-              text: '打开',
-              attrs: { type: 'button' },
-              on: { click: () => navigate('subscriptions') },
-            })
+          { class: 'proto-list' },
+          ...sortedProtocols.map(([protocol, count]) => {
+            const pct = totalActive > 0 ? Math.round((count / totalActive) * 100) : 0
+            const barWidth = totalActive > 0 ? Math.max(3, pct) : 0
             return el(
               'div',
-              { class: 'list-item' },
+              { class: 'proto-row' },
               el(
                 'div',
-                { class: 'list-item-main' },
-                el('div', { class: 'row-wrap' }, el('strong', { text: profile.name }), status, encrypt),
-                el('span', {
-                  class: 'muted text-xs break-all mono',
-                  text: `r${profile.revision} · ${profile.default_target} · ${profile.template_mode}`,
-                }),
+                { class: 'proto-meta' },
+                el(
+                  'span',
+                  { class: 'row' },
+                  protocolBadge(protocol),
+                  el('span', { class: 'muted text-xs', text: `${count} 个节点` }),
+                ),
+                el('span', { class: 'muted-45 text-xs mono', text: `${pct}%` }),
               ),
-              btn,
+              el(
+                'div',
+                { class: 'proto-track' },
+                el('div', { class: 'proto-fill', style: `width: ${barWidth}%` }),
+              ),
             )
           }),
         )
 
-  const lastRefresh =
+  // 右卡：源健康（SubBoost 风格圆点状态 + 节点计数胶囊）
+  const healthBody =
     state.sources.length === 0
-      ? emptyState('还没有源', '添加源后会在这里显示最近刷新时间。')
+      ? emptyState('还没有源', '点击下方「导入 / 管理源」添加远端或手工源。')
       : el(
           'div',
-          { class: 'list' },
+          { class: 'health-list' },
           ...state.sources.map((source) => {
-            const kindBadge = source.kind === 'remote' ? badge('远端', 'default') : badge('手工', 'default')
-            const errBadge =
-              source.last_error && source.last_error.length > 0 ? badge('失败', 'danger') : badge('正常', 'ok')
+            const hasErr = Boolean(source.last_error && source.last_error.length > 0)
+            const dotClass =
+              source.enabled === 0
+                ? 'status-dot dot-muted'
+                : hasErr
+                  ? 'status-dot dot-danger'
+                  : 'status-dot dot-ok'
+            const subLine =
+              source.kind === 'remote'
+                ? `远端 · 每 ${source.fetch_interval_minutes} 分钟 · 最近刷新 ${formatRelative(source.last_refresh_at)}`
+                : source.enabled === 0
+                  ? '手工 · 已停用'
+                  : '手工维护'
             const usage = summarizeUsage({
               upload: source.userinfo_upload,
               download: source.userinfo_download,
@@ -171,52 +252,80 @@ export function renderDashboard(
               expire: source.userinfo_expire,
             })
             return el(
-              'div',
-              { class: 'list-item' },
+              'button',
+              {
+                class: 'health-row',
+                attrs: { type: 'button' },
+                on: { click: () => navigate('sources') },
+              },
+              el('span', { class: dotClass, attrs: { 'aria-hidden': 'true' } }),
               el(
-                'div',
-                { class: 'list-item-main' },
-                el('div', { class: 'row-wrap' }, el('strong', { text: source.name }), kindBadge, errBadge),
-                el('span', {
-                  class: 'muted text-2xs break-words',
-                  text: `最近刷新：${formatRelative(source.last_refresh_at)} · 节点 ${source.node_count}（失效 ${
-                    source.stale_count
-                  }）`,
-                }),
+                'span',
+                { class: 'health-main' },
+                el('span', { class: 'health-name', text: source.name }),
+                el('span', { class: 'health-sub', text: subLine }),
                 usage ? usageLine(usage) : null,
-                source.last_error
-                  ? el('span', { class: 'text-2xs break-words', text: `错误：${source.last_error}` })
-                  : null,
+                hasErr ? el('span', { class: 'health-err', text: `错误：${source.last_error}` }) : null,
               ),
-              el('span', { class: 'text-2xs muted', text: source.kind === 'remote' ? `每 ${source.fetch_interval_minutes} 分钟` : '手工维护' }),
+              badge(String(source.node_count), hasErr ? 'danger' : 'default'),
             )
           }),
         )
 
+  const manageSourcesBtn = el(
+    'button',
+    {
+      class: 'btn btn-quiet btn-sm',
+      attrs: { type: 'button' },
+      on: { click: () => navigate('sources') },
+    },
+    el('span', { text: '管理源' }),
+    icon(ICONS.arrowRight, 14),
+  )
+
+  // 底部快捷操作卡
+  const quickActions = card(
+    '快捷操作',
+    el(
+      'div',
+      { class: 'quick-grid' },
+      button({
+        label: '导入 / 管理源',
+        iconPath: ICONS.server,
+        onClick: () => navigate('sources'),
+      }),
+      button({
+        label: '创建订阅链接',
+        iconPath: ICONS.link,
+        onClick: () => navigate('subscriptions'),
+      }),
+      button({
+        label: '生成配置预览',
+        iconPath: ICONS.sparkles,
+        onClick: () => navigate('preview'),
+      }),
+    ),
+    undefined,
+    { iconPath: ICONS.activity },
+  )
+
   return el(
     'div',
     { class: 'stack animate-page-in' },
-    el(
-      'div',
-      { class: 'page-head' },
-      el('h1', { class: 'page-title', text: '仪表板' }),
-      refreshAll,
-    ),
+    heroCard,
     stats,
     el(
       'div',
       { class: 'dashboard-split' },
-      card('协议分布', protocolList, '按活跃节点的协议统计'),
-      card('来源分布', sourceList, '按上游源统计活跃节点'),
-    ),
-    card('订阅链接', profileSummary, '多个输出可各自独立 Token', {
-      action: el('button', {
-        class: 'btn btn-sm',
-        text: '管理订阅',
-        attrs: { type: 'button' },
-        on: { click: () => navigate('subscriptions') },
+      card('协议分布', protocolBody, '按活跃节点解析出的协议统计', {
+        iconPath: ICONS.waypoints,
+        action: badge(`${sortedProtocols.length} 种`, 'default'),
       }),
-    }),
-    card('最近刷新', lastRefresh, '远端源按抓取间隔自动刷新'),
+      card('源健康', healthBody, '节点数与最近一次刷新结果', {
+        iconPath: ICONS.layers,
+        action: manageSourcesBtn,
+      }),
+    ),
+    quickActions,
   )
 }

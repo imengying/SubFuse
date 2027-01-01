@@ -18,8 +18,7 @@ export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTM
   const host = el('div', { class: 'stack animate-page-in' })
   const body = el('div', { class: 'stack' }, el('div', { class: 'muted text-xs', text: '加载设置…' }))
   host.append(
-    el('div', { class: 'page-head' }, el('h1', { class: 'page-title', text: '设置' })),
-    card('系统设置', body, '配置站点名称与登录人机验证'),
+    card('系统设置', body, '配置站点名称与登录人机验证。'),
   )
 
   const render = (settings: SettingsResponse): void => {

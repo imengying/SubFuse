@@ -1,6 +1,7 @@
-/** 登录页：居中品牌 Logo + 用户名/密码 + 可选的人机验证（Turnstile）；失败内联报错（role=alert）。 */
+/** 登录页：居中品牌 Logo + SubBoost 聚光灯卡片 + 用户名/密码 + 可选 Turnstile。 */
 import { brandLogo, el, ICONS } from '../ui/dom'
 import { asyncButton, button, field, note, textInput } from '../ui/components'
+import { attachSpotlight } from '../ui/parts'
 import { createTurnstileWidget, type TurnstileWidget } from '../ui/turnstile'
 import { apiErrorMessage, type ApiClient } from '../api'
 import { applyTheme, getCurrentTheme, persistTheme, type ThemeName } from '../theme'
@@ -39,7 +40,7 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
   }
 
   const submit = asyncButton({
-    label: '登录',
+    label: '进入管理台',
     variant: 'primary',
     pendingLabel: '登录中…',
     type: 'submit',
@@ -51,7 +52,6 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
         showError('请填写用户名和密码')
         return
       }
-      // 还没拿到人机验证令牌：先触发一次校验，而不是直接把空令牌提交上去
       if (widget) {
         const token = widget.token()
         if (!token) {
@@ -74,7 +74,6 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
         widget?.destroy()
         opts.onSuccess()
       } catch (err) {
-        // 人机验证令牌是一次性的：失败后必须重置，否则重试一定还是同一个错
         widget?.reset()
         showError(apiErrorMessage(err))
       }
@@ -86,7 +85,7 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
     label: '',
     iconPath: getCurrentTheme() === 'dark' ? ICONS.sun : ICONS.moon,
     title: getCurrentTheme() === 'dark' ? '切换到浅色主题' : '切换到深色主题',
-    variant: 'quiet',
+    variant: 'outline',
     onClick: () => {
       const next: ThemeName = getCurrentTheme() === 'dark' ? 'light' : 'dark'
       persistTheme(next)
@@ -95,38 +94,43 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
       opts.onThemeChange?.()
     },
   })
-  themeToggle.classList.add('login-theme-toggle')
+  themeToggle.classList.add('login-theme-toggle', 'btn-icon')
 
   const brand = el(
     'div',
     { class: 'login-brand' },
-    el('div', { class: 'login-logo' }, brandLogo(52)),
+    el('div', { class: 'login-logo' }, brandLogo(56)),
     el('h1', { class: 'login-title', text: appName }),
   )
 
-  const form = el('form', {
-    class: 'login-card',
-    attrs: { novalidate: true },
-    on: {
-      submit: (event) => {
-        event.preventDefault()
-        submit.click()
+  const formInner = el(
+    'div',
+    { class: 'spotlight-content login-fields' },
+    field({ label: '用户名' }, username),
+    field({ label: '密码' }, password),
+    widget ? widget.element : null,
+    errorHost,
+    submit,
+  )
+
+  const form = el(
+    'form',
+    {
+      class: 'card login-card',
+      attrs: { novalidate: true },
+      on: {
+        submit: (event) => {
+          event.preventDefault()
+          submit.click()
+        },
       },
     },
-  })
-  form.append(
-    brand,
-    el(
-      'div',
-      { class: 'login-fields' },
-      field({ label: '用户名' }, username),
-      field({ label: '密码' }, password),
-    ),
+    formInner,
   )
-  if (widget) form.append(widget.element)
-  form.append(errorHost, submit)
+  attachSpotlight(form)
 
-  const wrap = el('div', { class: 'login-wrap animate-page-in' }, themeToggle, form)
+  const column = el('div', { class: 'login-column' }, brand, form)
+  const wrap = el('div', { class: 'login-wrap animate-page-in' }, themeToggle, column)
   queueMicrotask(() => username.focus())
   return wrap
 }

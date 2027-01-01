@@ -1,6 +1,17 @@
-/** 源管理：新增/编辑/删除远端源，手工源只看记录；单源刷新与全部刷新。 */
-import { el } from '../ui/dom'
-import { asyncButton, badge, confirmDialog, field, note, openDialog, switchField, textareaInput, textInput } from '../ui/components'
+/** 源管理：新增/编辑/删除远端与手工源，支持手工建源直导与单源增量导入。 */
+import { el, icon, ICONS } from '../ui/dom'
+import {
+  asyncButton,
+  badge,
+  button,
+  confirmDialog,
+  field,
+  note,
+  openDialog,
+  switchField,
+  textareaInput,
+  textInput,
+} from '../ui/components'
 import { card } from '../ui/parts'
 import { formatDateTime, formatRelative } from '../ui/format'
 import { summarizeUsage } from '../ui/usage'
@@ -104,24 +115,24 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
       }),
     )
 
-    const content = el(
+    const body = el(
       'div',
       { class: 'stack' },
-      field({ label: '名称' }, nameInput),
+      field({ label: '源名称' }, nameInput),
       source ? null : field({ label: '类型' }, kindSwitch),
       urlField,
       remoteMetaGrid,
       manualContentField,
-      switchField('启用', enabled, (value) => {
+      switchField('启用该源', enabled, (value) => {
         enabled = value
       }),
       errorHost,
     )
 
     openDialog({
-      title: source ? '编辑源' : '新增源',
-      description: source ? undefined : '远端订阅按间隔自动抓取；手工导入可直接粘贴节点内容并在列表中随时追加导入。',
-      content,
+      title: source ? '编辑源' : '添加源',
+      description: source ? undefined : '远端源按刷新间隔抓取并解析；手工源支持直接粘贴导入节点。',
+      content: body,
       actions: [
         { label: '取消', onClick: () => undefined },
         {
@@ -140,7 +151,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
               throw new Error('validation')
             }
             try {
-              const body = {
+              const payload = {
                 name,
                 kind,
                 url: kind === 'remote' && nextUrl ? nextUrl : undefined,
@@ -149,10 +160,10 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
                 user_agent: uaInput.value.trim() || null,
               }
               if (source) {
-                await api.put(`/api/sources/${source.id}`, body)
+                await api.put(`/api/sources/${source.id}`, payload)
                 toast('源已保存', 'success')
               } else {
-                const created = await api.post<{ ok: boolean; id: number }>('/api/sources', body)
+                const created = await api.post<{ ok: boolean; id: number }>('/api/sources', payload)
                 const initialContent = manualContentInput.value.trim()
                 if (kind === 'manual' && initialContent && created.id) {
                   const imp = await api.post<{ stats: { added: number; updated: number } }>('/api/nodes/import', {
@@ -177,12 +188,11 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
   }
 
   const rows = state.sources.map((source) => {
-    const controls = el(
-      'div',
-      { class: 'list-item-actions' },
+    const primaryAction =
       source.kind === 'remote'
         ? asyncButton({
             label: '刷新',
+            iconPath: ICONS.refresh,
             size: 'sm',
             pendingLabel: '刷新中…',
             onClick: async () => {
@@ -197,22 +207,29 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
               }
             },
           })
-        : el('button', {
-            class: 'btn btn-sm btn-primary',
-            text: '导入节点',
-            attrs: { type: 'button' },
-            on: { click: () => openManualImport(source) },
-          }),
-      el('button', {
-        class: 'btn btn-sm',
-        text: '编辑',
-        attrs: { type: 'button' },
+        : button({
+            label: '导入节点',
+            variant: 'primary',
+            iconPath: ICONS.upload,
+            size: 'sm',
+            onClick: () => openManualImport(source),
+          })
+
+    const editBtn = el(
+      'button',
+      {
+        class: 'icon-act',
+        attrs: { type: 'button', title: '编辑', 'aria-label': `编辑 ${source.name}` },
         on: { click: () => openEditor(source) },
-      }),
-      el('button', {
-        class: 'btn btn-sm btn-danger',
-        text: '删除',
-        attrs: { type: 'button' },
+      },
+      icon(ICONS.edit, 15),
+    )
+
+    const delBtn = el(
+      'button',
+      {
+        class: 'icon-act icon-act-danger',
+        attrs: { type: 'button', title: '删除', 'aria-label': `删除 ${source.name}` },
         on: {
           click: async () => {
             const confirmed = await confirmDialog({
@@ -231,25 +248,26 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
             }
           },
         },
-      }),
+      },
+      icon(ICONS.trash, 15),
     )
 
-    const meta = el('div', { class: 'row-wrap' })
-    meta.append(
+    const meta = el(
+      'div',
+      { class: 'row-wrap' },
       el('strong', { text: source.name }),
       badge(source.kind === 'remote' ? '远端' : '手工', 'default'),
       source.enabled === 1 ? badge('启用', 'ok') : badge('停用', 'danger'),
-      source.last_error ? badge('上次失败', 'danger') : source.last_success_at ? badge('正常', 'ok') : badge('未刷新', 'default'),
+      source.last_error ? badge('上次失败', 'danger') : null,
     )
 
     const detail =
       source.kind === 'remote'
-        ? `节点 ${source.node_count}（失效 ${source.stale_count}）· 最近刷新 ${formatRelative(
+        ? `${source.node_count} 个节点（失效 ${source.stale_count}）· 最近刷新 ${formatRelative(
             source.last_refresh_at,
           )} · 每 ${source.fetch_interval_minutes} 分钟`
-        : `节点 ${source.node_count} · 创建于 ${formatDateTime(source.created_at)}`
+        : `${source.node_count} 个节点 · 创建于 ${formatDateTime(source.created_at)}`
 
-    // 上游在 Subscription-Userinfo 里报的流量/到期：解析后一直存在库里，这里才展示出来
     const usage = summarizeUsage({
       upload: source.userinfo_upload,
       download: source.userinfo_download,
@@ -257,20 +275,19 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
       expire: source.userinfo_expire,
     })
 
-    const item = el(
+    return el(
       'div',
       { class: 'list-item' },
       el(
         'div',
         { class: 'list-item-main' },
         meta,
-        el('span', { class: 'muted text-2xs break-words', text: detail }),
+        el('span', { class: 'muted-45 text-xs break-words', text: detail }),
         usage ? usageLine(usage) : null,
-        source.last_error ? el('span', { class: 'text-2xs break-words', text: `错误：${source.last_error}` }) : null,
+        source.last_error ? el('span', { class: 'health-err break-words', text: `错误：${source.last_error}` }) : null,
       ),
-      controls,
+      el('div', { class: 'list-item-actions' }, primaryAction, editBtn, delBtn),
     )
-    return item
   })
 
   const list =
@@ -279,21 +296,22 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
           'div',
           { class: 'empty' },
           el('strong', { text: '还没有源' }),
-          el('span', { text: '添加一个远端订阅源，或者在「节点池」里手工导入节点。' }),
+          el('span', { text: '点击右上角「添加源」导入远端订阅或手工节点。' }),
         )
       : el('div', { class: 'list' }, ...rows)
 
-  const addButton = el('button', {
-    class: 'btn btn-primary',
-    text: '新增源',
-    attrs: { type: 'button' },
-    on: { click: () => openEditor(null) },
+  const addButton = button({
+    label: '添加源',
+    variant: 'primary',
+    iconPath: ICONS.plus,
+    onClick: () => openEditor(null),
   })
 
   return el(
     'div',
     { class: 'stack animate-page-in' },
-    el('div', { class: 'page-head' }, el('h1', { class: 'page-title', text: '源管理' }), addButton),
-    card('上游源', list, '远端源按刷新间隔抓取并解析；手工源可直接粘贴导入节点'),
+    card('源管理', list, '导入上游订阅或手工节点，远端源按刷新间隔自动同步。', {
+      action: addButton,
+    }),
   )
 }

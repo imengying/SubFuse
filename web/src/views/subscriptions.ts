@@ -1,8 +1,9 @@
 /** 订阅链接：列表、编辑、加密设置、重置 token、复制链接、生成配置预览。 */
-import { el } from '../ui/dom'
+import { el, icon, ICONS } from '../ui/dom'
 import {
   asyncButton,
   badge,
+  button,
   confirmDialog,
   field,
   note,
@@ -304,83 +305,114 @@ export function renderSubscriptions(
 
     const controls = el(
       'div',
-      { class: 'list-item-actions' },
-      el('button', {
-        class: 'btn btn-sm',
-        text: '分享',
-        attrs: { type: 'button' },
-        on: { click: () => openShareDialog(profile) },
-      }),
-      el('button', {
-        class: 'btn btn-sm',
-        text: '预览',
-        attrs: { type: 'button' },
-        on: { click: () => openPreview(profile) },
-      }),
-      el('button', {
-        class: 'btn btn-sm',
-        text: '编辑',
-        attrs: { type: 'button' },
-        on: { click: () => openEditor(profile) },
-      }),
-      asyncButton({
-        label: '重置 Token',
-        size: 'sm',
-        pendingLabel: '重置中…',
-        onClick: async () => {
-          const confirmed = await confirmDialog({
-            title: `重置「${profile.name}」的 Token？`,
-            description: '旧 Token 的订阅链接会立即失效，已经导入客户端的用户需要重新导入。',
-            confirmLabel: '重置',
-            danger: true,
-          })
-          if (!confirmed) return
-          try {
-            const res = await api.post<{ token: string }>(`/api/profiles/${profile.id}/reset-token`)
-            await copyText(subscriptionUrl(res.token))
-            toast('新 Token 已生成并复制到剪贴板', 'success')
-            await reload()
-          } catch (err) {
-            toast(apiErrorMessage(err), 'danger')
-          }
+      { class: 'list-item-actions sub-icon-actions' },
+      el(
+        'button',
+        {
+          class: 'icon-act',
+          attrs: { type: 'button', title: '二维码与分享', 'aria-label': `分享 ${profile.name}` },
+          on: { click: () => openShareDialog(profile) },
         },
-      }),
-      el('button', {
-        class: 'btn btn-sm btn-danger',
-        text: '删除',
-        attrs: { type: 'button' },
-        on: {
-          click: async () => {
-            const confirmed = await confirmDialog({
-              title: `删除订阅「${profile.name}」？`,
-              description: '该订阅的节点选择与策略组配置会一并被删除，且不可恢复。',
-              confirmLabel: '删除',
-              danger: true,
-            })
-            if (!confirmed) return
-            try {
-              await api.del(`/api/profiles/${profile.id}`)
-              toast('订阅已删除', 'success')
-              await reload()
-            } catch (err) {
-              toast(apiErrorMessage(err), 'danger')
-            }
+        icon(ICONS.qr, 16),
+      ),
+      el(
+        'button',
+        {
+          class: 'icon-act',
+          attrs: { type: 'button', title: '复制默认订阅链接', 'aria-label': `复制 ${profile.name} 链接` },
+          on: {
+            click: async () => {
+              const ok = await copyText(subscriptionUrl(profile.token))
+              toast(ok ? '已复制订阅链接' : '复制失败，请手动复制', ok ? 'success' : 'danger')
+            },
           },
         },
-      }),
+        icon(ICONS.copy, 16),
+      ),
+      el(
+        'button',
+        {
+          class: 'icon-act',
+          attrs: { type: 'button', title: '预览生成配置', 'aria-label': `预览 ${profile.name}` },
+          on: { click: () => openPreview(profile) },
+        },
+        icon(ICONS.eye, 16),
+      ),
+      el(
+        'button',
+        {
+          class: 'icon-act',
+          attrs: { type: 'button', title: '编辑订阅', 'aria-label': `编辑 ${profile.name}` },
+          on: { click: () => openEditor(profile) },
+        },
+        icon(ICONS.edit, 16),
+      ),
+      el(
+        'button',
+        {
+          class: 'icon-act',
+          attrs: { type: 'button', title: '重置 Token', 'aria-label': `重置 ${profile.name} Token` },
+          on: {
+            click: async () => {
+              const confirmed = await confirmDialog({
+                title: `重置「${profile.name}」的 Token？`,
+                description: '旧 Token 的订阅链接会立即失效，已经导入客户端的用户需要重新导入。',
+                confirmLabel: '重置',
+                danger: true,
+              })
+              if (!confirmed) return
+              try {
+                const res = await api.post<{ token: string }>(`/api/profiles/${profile.id}/reset-token`)
+                await copyText(subscriptionUrl(res.token))
+                toast('新 Token 已生成并复制到剪贴板', 'success')
+                await reload()
+              } catch (err) {
+                toast(apiErrorMessage(err), 'danger')
+              }
+            },
+          },
+        },
+        icon(ICONS.refresh, 16),
+      ),
+      el(
+        'button',
+        {
+          class: 'icon-act icon-act-danger',
+          attrs: { type: 'button', title: '删除订阅', 'aria-label': `删除 ${profile.name}` },
+          on: {
+            click: async () => {
+              const confirmed = await confirmDialog({
+                title: `删除订阅「${profile.name}」？`,
+                description: '该订阅的节点选择与策略组配置会一并被删除，且不可恢复。',
+                confirmLabel: '删除',
+                danger: true,
+              })
+              if (!confirmed) return
+              try {
+                await api.del(`/api/profiles/${profile.id}`)
+                toast('订阅已删除', 'success')
+                await reload()
+              } catch (err) {
+                toast(apiErrorMessage(err), 'danger')
+              }
+            },
+          },
+        },
+        icon(ICONS.trash, 16),
+      ),
     )
 
     const linkDisplay = el('div', {
-      class: 'link-panel',
+      class: 'sub-url mono break-all',
       text: subscriptionUrl(profile.token),
     })
     const shortDisplay = profile.short_code
-      ? el('div', { class: 'link-panel link-panel-short', text: shortSubscriptionUrl(profile.short_code) })
+      ? el('div', { class: 'sub-url sub-url-short mono break-all', text: `短链：${shortSubscriptionUrl(profile.short_code)}` })
       : null
 
     const cardBody = el(
       'div',
-      { class: 'stack' },
+      { class: 'sub-card-block' },
       el(
         'div',
         { class: 'list-item list-item-sub' },
@@ -388,14 +420,13 @@ export function renderSubscriptions(
           'div',
           { class: 'list-item-main sub-item-main' },
           statusBadges,
-          el('span', {
-            class: 'muted text-2xs break-words',
-            text: `revision ${profile.revision} · 默认 ${profile.default_target} · ${profile.template_mode === 'nodes' ? '仅节点' : '完整配置'}`,
-          }),
           linkDisplay,
           shortDisplay,
-          links,
-          shortControls,
+          el('span', {
+            class: 'muted-45 text-2xs break-words',
+            text: `r${profile.revision} · 默认 ${profile.default_target} · ${profile.template_mode === 'nodes' ? '仅节点' : '完整配置'}`,
+          }),
+          el('div', { class: 'sub-quick-bar' }, links, shortControls),
         ),
         controls,
       ),
@@ -413,19 +444,20 @@ export function renderSubscriptions(
           el('strong', { text: '还没有订阅链接' }),
           el('span', { text: '创建一个订阅后，客户端即可通过 /sub/<token> 拉取配置。' }),
         )
-      : el('div', { class: 'list' }, ...rows)
+      : el('div', { class: 'stack' }, ...rows)
 
-  const addButton = el('button', {
-    class: 'btn btn-primary',
-    text: '新建订阅',
-    attrs: { type: 'button' },
-    on: { click: () => openEditor(null) },
+  const addButton = button({
+    label: '创建订阅',
+    variant: 'primary',
+    iconPath: ICONS.plus,
+    onClick: () => openEditor(null),
   })
 
   return el(
     'div',
     { class: 'stack animate-page-in' },
-    el('div', { class: 'page-head' }, el('h1', { class: 'page-title', text: '订阅链接' }), addButton),
-    card('输出订阅', list, '同一批节点可以派生出多个订阅，各自带独立 Token 与访问控制'),
+    card('订阅链接', list, '随时修改名称、节点绑定或策略组，链接本身不会变化。', {
+      action: addButton,
+    }),
   )
 }
