@@ -1,0 +1,38 @@
+{
+  "name": "subfuse",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "engines": {
+    "node": ">=26.15.1 <27",
+    "bun": ">=1.5"
+  },
+  "scripts": {
+    "build:wasm": "bash scripts/build-wasm.sh",
+    "build:web": "bun run --cwd web build",
+    "build:worker": "bun run build:wasm && bash scripts/build-worker.sh",
+    "build": "bun run build:wasm && bun run build:web && bun run build:worker",
+    "dev": "bun run build:web && bun run build:worker && bunx wrangler dev",
+    "dev:web": "bun run --cwd web dev",
+    "deploy": "bun run scripts/deploy.ts",
+    "db:migrate:local": "bunx wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "bunx wrangler d1 migrations apply DB --remote",
+    "db:console:local": "bunx wrangler d1 execute DB --local --command",
+    "check": "cargo check --target wasm32-unknown-unknown --locked",
+    "lint": "cargo clippy --target wasm32-unknown-unknown --locked -- -D warnings",
+    "typecheck": "tsc --noEmit -p tsconfig.json && bun run --cwd web typecheck",
+    "test:rust": "cargo test --locked",
+    "test:worker": "bun test tests/",
+    "test": "bun run test:rust && bun run typecheck && bun run test:worker && bun run check:config",
+    "check:config": "bun run scripts/check-config.ts",
+    "check:bundle": "bun run scripts/check-bundle.ts",
+    "bench:500": "bun run scripts/bench-500.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250101.0",
+    "@types/bun": "^1.2.0",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.177.0"
+  }
+}

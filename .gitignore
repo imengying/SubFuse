@@ -1,0 +1,10 @@
+/target
+/build
+/node_modules
+/web/node_modules
+/web/dist
+/.tools
+/.wrangler
+.dev.vars
+worker/wasm/pkg
+*.log

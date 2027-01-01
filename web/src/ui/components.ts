@@ -1,0 +1,306 @@
+/** 基础组件：按钮、对话框、提示条、空状态、徽标、开关、分段控件。 */
+import { el, icon } from './dom'
+import { protocolClass } from './format'
+
+// ---------------------------------------------------------------------------
+// 按钮
+// ---------------------------------------------------------------------------
+
+export interface ButtonOptions {
+  label: string
+  onClick?: (event: MouseEvent) => void | Promise<void>
+  variant?: 'outline' | 'primary' | 'danger' | 'quiet'
+  size?: 'sm' | 'md'
+  iconPath?: string
+  title?: string
+  type?: 'button' | 'submit'
+  disabled?: boolean
+}
+
+export function button(options: ButtonOptions): HTMLButtonElement {
+  const classes = ['btn']
+  if (options.variant && options.variant !== 'outline') classes.push(`btn-${options.variant}`)
+  if (options.size === 'sm') classes.push('btn-sm')
+  if (options.iconPath && !options.label) classes.push('btn-icon')
+  const node = el('button', {
+    class: classes.join(' '),
+    attrs: {
+      type: options.type ?? 'button',
+      title: options.title ?? (options.iconPath && !options.label ? options.label : undefined),
+      'aria-label': options.iconPath && !options.label ? (options.title ?? '') : undefined,
+      disabled: options.disabled ?? false,
+    },
+  })
+  if (options.iconPath) node.append(icon(options.iconPath, options.size === 'sm' ? 14 : 16))
+  if (options.label) node.append(el('span', { text: options.label }))
+  if (options.onClick) {
+    // 调用方自行控制 disabled；这里不自动改状态，避免与外部状态竞争
+    node.addEventListener('click', (event) => {
+      if (node.disabled) return
+      void options.onClick?.(event as MouseEvent)
+    })
+  }
+  return node
+}
+
+export function iconButton(iconPath: string, label: string, onClick: () => void | Promise<void>): HTMLButtonElement {
+  return button({ label: '', iconPath, title: label, variant: 'quiet', onClick })
+}
+
+/** 异步动作按钮：执行期间禁用并显示等待文案，避免重复点击 */
+export function asyncButton(options: ButtonOptions & { pendingLabel?: string }): HTMLButtonElement {
+  const node = button({ ...options, onClick: undefined })
+  const labelNode = node.querySelector('span')
+  const originalLabel = options.label
+  node.addEventListener('click', async () => {
+    if (node.disabled) return
+    node.disabled = true
+    node.setAttribute('aria-busy', 'true')
+    if (labelNode) labelNode.textContent = options.pendingLabel ?? `${originalLabel}中…`
+    try {
+      await options.onClick?.(new MouseEvent('click'))
+    } finally {
+      node.disabled = false
+      node.removeAttribute('aria-busy')
+      if (labelNode) labelNode.textContent = originalLabel
+    }
+  })
+  return node
+}
+
+// ---------------------------------------------------------------------------
+// 提示条 / 徽标 / 空状态
+// ---------------------------------------------------------------------------
+
+export function note(
+  text: string,
+  tone: 'warning' | 'danger' | 'success' | 'info' = 'info',
+  options: { plain?: boolean; alert?: boolean } = {},
+): HTMLElement {
+  const classes = ['note']
+  if (tone !== 'info') classes.push(`note-${tone}`)
+  if (options.plain) classes.push('note-plain')
+  return el('div', {
+    class: classes.join(' '),
+    text,
+    attrs: { role: options.alert ? 'alert' : undefined },
+  })
+}
+
+export function badge(
+  text: string,
+  tone: 'default' | 'ok' | 'warn' | 'danger' | 'primary' = 'default',
+  extraClass?: string,
+): HTMLElement {
+  const classes = ['badge']
+  if (tone !== 'default') classes.push(`badge-${tone}`)
+  if (extraClass) classes.push(extraClass)
+  return el('span', { class: classes.join(' '), text })
+}
+
+/** 协议徽标：按协议着色（色系移植自 subboost 的 ProtocolBadge） */
+export function protocolBadge(protocol: string): HTMLElement {
+  return badge(protocol, 'default', protocolClass(protocol))
+}
+
+export function emptyState(title: string, hint: string, action?: HTMLElement): HTMLElement {
+  const node = el('div', { class: 'empty' }, el('strong', { text: title }), el('span', { text: hint }))
+  if (action) node.append(action)
+  return node
+}
+
+// ---------------------------------------------------------------------------
+// 开关
+// ---------------------------------------------------------------------------
+
+export function switchField(
+  label: string,
+  checked: boolean,
+  onChange: (value: boolean) => void,
+  options: { description?: string; id?: string } = {},
+): HTMLElement {
+  const id = options.id ?? `sw-${Math.random().toString(36).slice(2, 8)}`
+  const input = el('input', {
+    attrs: { type: 'checkbox', id, checked },
+  })
+  input.checked = checked
+  input.addEventListener('change', () => onChange(input.checked))
+  const control = el(
+    'label',
+    { class: 'switch', attrs: { for: id } },
+    input,
+    el('span', { class: 'switch-track' }, el('span', { class: 'switch-knob' })),
+    el('span', { class: 'label-text', text: label }),
+  )
+  if (!options.description) return control
+  return el('div', { class: 'field' }, control, el('span', { class: 'field-hint', text: options.description }))
+}
+
+// ---------------------------------------------------------------------------
+// 分段控件（role=tablist）
+// ---------------------------------------------------------------------------
+
+export interface SegmentOption<T extends string> {
+  value: T
+  label: string
+}
+
+export function segmented<T extends string>(
+  options: SegmentOption<T>[],
+  current: T,
+  onSelect: (value: T) => void,
+  ariaLabel: string,
+): HTMLElement {
+  const host = el('div', { class: 'segmented', attrs: { role: 'tablist', 'aria-label': ariaLabel } })
+  for (const option of options) {
+    const btn = el('button', {
+      text: option.label,
+      attrs: {
+        type: 'button',
+        role: 'tab',
+        'aria-selected': option.value === current ? 'true' : 'false',
+      },
+    })
+    btn.addEventListener('click', () => onSelect(option.value))
+    host.append(btn)
+  }
+  return host
+}
+
+// ---------------------------------------------------------------------------
+// 对话框
+// ---------------------------------------------------------------------------
+
+export interface DialogAction {
+  label: string
+  variant?: ButtonOptions['variant']
+  onClick: () => void | Promise<void>
+  closeOnClick?: boolean
+}
+
+export interface DialogOptions {
+  title: string
+  description?: string
+  content?: Node
+  actions?: DialogAction[]
+}
+
+export function openDialog(options: DialogOptions): { close: () => void; dialog: HTMLElement } {
+  const overlay = el('div', { class: 'dialog-overlay' })
+  const dialog = el('div', {
+    class: 'dialog',
+    attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': options.title },
+  })
+  dialog.append(el('h2', { class: 'dialog-title', text: options.title }))
+  if (options.description) dialog.append(el('p', { class: 'dialog-desc', text: options.description }))
+  if (options.content) dialog.append(options.content)
+
+  const close = () => {
+    overlay.remove()
+    document.removeEventListener('keydown', onKey)
+  }
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') close()
+  }
+  document.addEventListener('keydown', onKey)
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) close()
+  })
+
+  const actions = options.actions ?? []
+  if (actions.length > 0) {
+    const row = el('div', { class: 'dialog-actions' })
+    for (const action of actions) {
+      const btn = asyncButton({
+        label: action.label,
+        variant: action.variant ?? 'outline',
+        onClick: async () => {
+          await action.onClick()
+          if (action.closeOnClick !== false) close()
+        },
+      })
+      row.append(btn)
+    }
+    dialog.append(row)
+  }
+
+  overlay.append(dialog)
+  document.body.append(overlay)
+  dialog.querySelector<HTMLButtonElement>('.btn')?.focus()
+  return { close, dialog }
+}
+
+export function confirmDialog(options: {
+  title: string
+  description: string
+  confirmLabel?: string
+  danger?: boolean
+}): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false
+    const settle = (value: boolean) => {
+      if (settled) return
+      settled = true
+      resolve(value)
+    }
+    const { close } = openDialog({
+      title: options.title,
+      description: options.description,
+      actions: [
+        {
+          label: '取消',
+          onClick: () => settle(false),
+        },
+        {
+          label: options.confirmLabel ?? '确定',
+          variant: options.danger ? 'danger' : 'primary',
+          onClick: () => {
+            settle(true)
+            close()
+          },
+        },
+      ],
+    })
+    // 点遮罩/Esc 关闭时按取消处理
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('.dialog-overlay')) {
+        settle(false)
+        observer.disconnect()
+      }
+    })
+    observer.observe(document.body, { childList: true })
+  })
+}
+
+// ---------------------------------------------------------------------------
+// 字段包装
+// ---------------------------------------------------------------------------
+
+export interface FieldOptions {
+  label: string
+  hint?: string
+  id?: string
+}
+
+export function field(options: FieldOptions, control: HTMLElement): HTMLElement {
+  const id = options.id ?? `f-${Math.random().toString(36).slice(2, 8)}`
+  const label = el('label', { class: 'label-text', text: options.label, attrs: { for: id } })
+  // 给控件设置 id，让 label 的 for 能正确关联（可访问名）
+  control.id = id
+  const node = el('div', { class: 'field' }, label, control)
+  if (options.hint) node.append(el('span', { class: 'field-hint', text: options.hint }))
+  return node
+}
+
+export function textInput(value = '', placeholder?: string): HTMLInputElement {
+  const input = el('input', { class: 'input', attrs: { type: 'text', placeholder: placeholder ?? undefined } })
+  input.value = value
+  return input
+}
+
+export function textareaInput(value = '', placeholder?: string): HTMLTextAreaElement {
+  const input = el('textarea', { class: 'textarea', attrs: { placeholder: placeholder ?? undefined } })
+  input.value = value
+  return input
+}
+

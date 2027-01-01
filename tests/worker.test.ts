@@ -1,0 +1,603 @@
+/**
+ * Worker 集成测试：真实 D1 + 真实打包产物（含 WASM）+ 拦截出站。
+ * 运行前需要 `bun run build:worker`。
+ *
+ * 覆盖：
+ *   1. 登录 / 会话 / 越权拦截
+ *   2. 源 + 节点导入 + Profile + 绑定
+ *   3. /sub/:token：UA 识别、target/mode 覆盖、响应头、ETag/304、缓存命中
+ *   4. access_key 401、未知 token 404、停用 403、encrypt_only 403 与 age 输出
+ *   5. /import/:token 浏览器落地页与深链 302
+ *   6. 级联清理预览 / 执行（空组兜底 + 修订号递增）
+ */
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { readFileSync, readdirSync } from 'node:fs'
+import { resolve } from 'node:path'
+import type { Miniflare } from 'miniflare'
+import { createTestWorker, resetOutboundHandler, setOutboundHandler } from './miniflare'
+
+type WorkerFetcher = Awaited<ReturnType<Miniflare['getWorker']>>
+
+const CREDS = {
+  MASTER_KEY: 'ab'.repeat(32),
+  ADMIN_USERNAME: 'admin',
+  ADMIN_PASSWORD: 'test-password-only',
+}
+const BASE = 'https://subfuse.test'
+
+let mf: Miniflare
+let worker: WorkerFetcher
+let cookie = ''
+
+/**
+ * Bun 的 fetch 不支持 Miniflare 的 undici dispatcher，因此直接调 worker.fetch。
+ * 返回的是 undici Response，类型上按 unknown 转换，测试里只用到 status/headers/text/json。
+ */
+async function workerFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const res = await worker.fetch(`${BASE}${path}`, init as Parameters<typeof worker.fetch>[1])
+  return res as unknown as Response
+}
+
+interface Json {
+  [key: string]: any
+}
+
+async function applyMigrations(): Promise<void> {
+  const db = await mf.getD1Database('DB')
+  // 按文件名顺序应用 migrations/ 下所有 .sql，与 wrangler d1 migrations apply 一致
+  const dir = resolve(import.meta.dirname, '../migrations')
+  const files = readdirSync(dir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort()
+  for (const file of files) {
+    const sql = readFileSync(resolve(dir, file), 'utf8')
+    const statements = sql
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('--'))
+      .join('\n')
+      .split(';')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+    for (const statement of statements) {
+      await db.prepare(statement).run()
+    }
+  }
+}
+
+async function login(): Promise<void> {
+  const response = await workerFetch('/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: CREDS.ADMIN_USERNAME, password: CREDS.ADMIN_PASSWORD }),
+  })
+  expect(response.status).toBe(200)
+  const setCookie = response.headers.get('set-cookie')
+  expect(setCookie).toBeTruthy()
+  cookie = (setCookie ?? '').split(';')[0] ?? ''
+  await response.arrayBuffer()
+}
+
+async function call(path: string, init: RequestInit = {}): Promise<Response> {
+  return workerFetch(path, {
+    ...init,
+    headers: {
+      cookie,
+      'content-type': 'application/json',
+      ...((init.headers as Record<string, string> | undefined) ?? {}),
+    },
+  })
+}
+
+async function json<T = Json>(response: Response): Promise<T> {
+  return (await response.json()) as T
+}
+
+const SAMPLE_URI_SUB = [
+  'vless://11111111-1111-4111-8111-111111111111@hk.example.com:443?security=tls&type=ws&path=%2Fws#HK%20Node',
+  'trojan://pw@jp.example.com:443?security=tls#JP%20Node',
+  'ss://YWVzLTI1Ni1nY206cGFzcw@us.example.com:8388#US%20Node',
+].join('\n')
+
+let sourceId = 0
+let profileId = 0
+let profileToken = ''
+let nodeKeys: string[] = []
+
+describe('SubFuse Worker 集成链路', () => {
+  beforeAll(async () => {
+    resetOutboundHandler()
+    mf = createTestWorker(CREDS)
+    worker = await mf.getWorker()
+    await applyMigrations()
+  }, 60_000)
+
+  afterAll(async () => {
+    await mf?.dispose()
+  })
+
+  test('未登录访问管理 API 返回 401', async () => {
+    const res = await workerFetch('/api/sources')
+    expect(res.status).toBe(401)
+    await res.arrayBuffer()
+  })
+
+  test('错误密码登录返回 401', async () => {
+    const res = await workerFetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: CREDS.ADMIN_USERNAME, password: 'wrong' }),
+    })
+    expect(res.status).toBe(401)
+    await res.arrayBuffer()
+  })
+
+  test('登录成功并可通过会话访问 /api/auth/session', async () => {
+    await login()
+    const res = await workerFetch('/api/auth/session', { headers: { cookie } })
+    const body = await json(res)
+    expect(body.authenticated).toBe(true)
+  })
+
+  test('创建手工源并导入节点', async () => {
+    const create = await call('/api/sources', {
+      method: 'POST',
+      body: JSON.stringify({ name: '手工源', kind: 'manual' }),
+    })
+    expect(create.status).toBe(201)
+    sourceId = (await json(create)).id
+
+    const imported = await call('/api/nodes/import', {
+      method: 'POST',
+      body: JSON.stringify({ source_id: sourceId, content: SAMPLE_URI_SUB }),
+    })
+    expect(imported.status).toBe(200)
+    const payload = await json(imported)
+    expect(payload.stats.added).toBe(3)
+    expect(payload.warnings.length).toBe(0)
+
+    const nodes = await call(`/api/nodes?sourceId=${sourceId}`)
+    const nodePayload = await json(nodes)
+    expect(nodePayload.nodes.length).toBe(3)
+    nodeKeys = nodePayload.nodes.map((n: Json) => n.node_key)
+    expect(nodeKeys.every((k: string) => k.length > 0)).toBe(true)
+  })
+
+  test('远端源拒绝私网 URL', async () => {
+    const res = await call('/api/sources', {
+      method: 'POST',
+      body: JSON.stringify({ name: '坏源', kind: 'remote', url: 'http://127.0.0.1/sub' }),
+    })
+    expect(res.status).toBe(400)
+    await res.arrayBuffer()
+  })
+
+  test('创建 Profile 并绑定全部节点', async () => {
+    const res = await call('/api/profiles', {
+      method: 'POST',
+      body: JSON.stringify({ name: '我的订阅', default_target: 'mihomo' }),
+    })
+    expect(res.status).toBe(201)
+    profileId = (await json(res)).id
+
+    const list = await json(await call('/api/profiles'))
+    const found = (list.profiles as Json[]).find((p) => p.id === profileId)
+    expect(found).toBeTruthy()
+    profileToken = String(found?.token ?? '')
+
+    const setNodes = await call(`/api/profiles/${profileId}/nodes`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        selections: nodeKeys.map((key, index) => ({ node_key: key, position: index })),
+      }),
+    })
+    expect(setNodes.status).toBe(200)
+    await setNodes.arrayBuffer()
+  })
+
+  test('策略组：绑定节点 + 引用策略组', async () => {
+    const groupRes = await call(`/api/profiles/${profileId}/groups`, {
+      method: 'POST',
+      body: JSON.stringify({
+        name: '全部节点',
+        type: 'url-test',
+        position: 0,
+        test_url: 'https://www.gstatic.com/generate_204',
+        interval_seconds: 300,
+        members: nodeKeys.map((key, index) => ({ node_key: key, position: index })),
+        refs: [],
+      }),
+    })
+    expect(groupRes.status).toBe(201)
+    const groupId = (await json(groupRes)).id
+
+    const selectRes = await call(`/api/profiles/${profileId}/groups`, {
+      method: 'POST',
+      body: JSON.stringify({
+        name: '选择',
+        type: 'select',
+        position: 1,
+        members: [{ node_key: nodeKeys[0], position: 0 }],
+        refs: [groupId],
+      }),
+    })
+    expect(selectRes.status).toBe(201)
+    await selectRes.arrayBuffer()
+  })
+
+  test('/sub/:token 默认输出 mihomo YAML 与全套响应头', async () => {
+    const res = await call(`/sub/${profileToken}`, {
+      headers: { 'user-agent': 'clash-verge/1.7.0' },
+    })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('yaml')
+    expect(res.headers.get('profile-update-interval')).toBeTruthy()
+    expect(res.headers.get('content-disposition')).toContain('filename*=UTF-8')
+    expect(res.headers.get('x-robots-tag')).toBe('noindex')
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(res.headers.get('etag')).toStartWith('W/"')
+    const etag = res.headers.get('etag')!
+    const body = await res.text()
+    expect(body).toContain('proxies:')
+    expect(body).toContain('HK Node')
+    expect(body).toContain('proxy-groups:')
+    expect(body).toContain('全部节点')
+
+    // 304：相同 ETag
+    const again = await call(`/sub/${profileToken}`, {
+      headers: { 'user-agent': 'clash-verge/1.7.0', 'if-none-match': etag },
+    })
+    expect(again.status).toBe(304)
+    await again.arrayBuffer()
+  })
+
+  test('?target= 覆盖 UA 识别', async () => {
+    const res = await call(`/sub/${profileToken}?target=singbox`, {
+      headers: { 'user-agent': 'clash-verge/1.7.0' },
+    })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('json')
+    const body = await res.text()
+    expect(body).toContain('"outbounds"')
+  })
+
+  test('?mode=nodes 只输出节点', async () => {
+    const res = await call(`/sub/${profileToken}?target=mihomo&mode=nodes`, {
+      headers: { 'user-agent': 'clash-verge/1.7.0' },
+    })
+    expect(res.status).toBe(200)
+    const body = await res.text()
+    expect(body).toContain('proxies:')
+    expect(body).not.toContain('proxy-groups:')
+  })
+
+  test('UA 识别 shadowrocket → base64 订阅', async () => {
+    const res = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'Shadowrocket/2000' } })
+    expect(res.status).toBe(200)
+    const body = await res.text()
+    const decoded = atob(body.trim())
+    expect(decoded).toContain('vless://')
+  })
+
+  test('未知 token 返回 404', async () => {
+    const res = await call('/sub/this-token-does-not-exist')
+    expect(res.status).toBe(404)
+    await res.arrayBuffer()
+  })
+
+  test('缓存命中标记（新缓存 key 需要 revision 推进）', async () => {
+    const first = await call(`/sub/${profileToken}?target=mihomo&mode=full`, {
+      headers: { 'user-agent': 'clash-verge/1.7.0' },
+    })
+    expect(first.status).toBe(200)
+    await first.arrayBuffer()
+    const second = await call(`/sub/${profileToken}?target=mihomo&mode=full`, {
+      headers: { 'user-agent': 'clash-verge/1.7.0' },
+    })
+    expect(second.status).toBe(200)
+    expect(second.headers.get('x-subfuse-cache')).toBe('HIT')
+    await second.arrayBuffer()
+  })
+
+  test('access_key 开启后错误或缺失返回 401，正确则 200', async () => {
+    const upd = await call(`/api/profiles/${profileId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name: '我的订阅', access_key: 'k-123456' }),
+    })
+    expect(upd.status).toBe(200)
+    await upd.arrayBuffer()
+
+    const noKey = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    expect(noKey.status).toBe(401)
+    await noKey.arrayBuffer()
+
+    const wrong = await call(`/sub/${profileToken}?key=wrong`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    expect(wrong.status).toBe(401)
+    await wrong.arrayBuffer()
+
+    const right = await call(`/sub/${profileToken}?key=k-123456`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    expect(right.status).toBe(200)
+    await right.arrayBuffer()
+  })
+
+  test('encrypt_only 拒绝明文并允许 age 输出', async () => {
+    // 生成 age 公钥需要 x25519；这里使用 Wasm age_encrypt 的校验：没有公钥/口令会 503
+    const upd = await call(`/api/profiles/${profileId}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: '我的订阅',
+        access_key: '',
+        encrypt_mode: 'age_passphrase',
+        encrypt_only: true,
+        passphrase: 'secret-passphrase',
+      }),
+    })
+    expect(upd.status).toBe(200)
+    await upd.arrayBuffer()
+
+    const plain = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    expect(plain.status).toBe(403)
+    await plain.arrayBuffer()
+
+    const armored = await call(`/sub/${profileToken}?format=age-armor`, {
+      headers: { 'user-agent': 'clash-verge/1.7.0' },
+    })
+    expect(armored.status).toBe(200)
+    const body = await armored.text()
+    expect(body).toContain('-----BEGIN AGE ENCRYPTED FILE-----')
+    expect(body).toContain('-----END AGE ENCRYPTED FILE-----')
+    expect(armored.headers.get('cache-control')).toBe('no-store')
+
+    const binary = await call(`/sub/${profileToken}?format=age`, {
+      headers: { 'user-agent': 'clash-verge/1.7.0' },
+    })
+    expect(binary.status).toBe(200)
+    expect(binary.headers.get('content-type')).toBe('application/octet-stream')
+    const bytes = new Uint8Array(await binary.arrayBuffer())
+    // age 二进制文件以 "age-encryption.org/v1" 开头
+    expect(new TextDecoder().decode(bytes.slice(0, 21))).toBe('age-encryption.org/v1')
+  })
+
+  test('/import/:token 浏览器落地页与深链 302', async () => {
+    // encrypt_only 开启时落地页/深链也必须 403
+    const blocked = await call(`/import/${profileToken}?target=mihomo&key=k-123456`, {
+      headers: { 'user-agent': 'Mozilla/5.0 (iPhone) Safari/604.1' },
+    })
+    expect(blocked.status).toBe(403)
+    await blocked.arrayBuffer()
+
+    // 关掉 encrypt_only 后再验证落地页
+    const off = await call(`/api/profiles/${profileId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name: '我的订阅', encrypt_mode: 'none', encrypt_only: false }),
+    })
+    expect(off.status).toBe(200)
+    await off.arrayBuffer()
+
+    const browser = await call(
+      `/import/${profileToken}?target=mihomo&key=k-123456`,
+      { headers: { 'user-agent': 'Mozilla/5.0 (iPhone) Safari/604.1' } },
+    )
+    expect(browser.status).toBe(200)
+    expect(browser.headers.get('content-type')).toContain('text/html')
+    const html = await browser.text()
+    expect(html).toContain('mihomo://install-config?url=')
+    expect(html).toContain(`/sub/${profileToken}`)
+    expect(html).toContain('noindex')
+
+    const app = await call(`/import/${profileToken}?target=clash&key=k-123456`, {
+      headers: { 'user-agent': 'clash-verge/1.7.0' },
+      redirect: 'manual',
+    })
+    expect(app.status).toBe(302)
+    expect(app.headers.get('location')).toStartWith('clash://install-config?url=')
+    await app.arrayBuffer()
+
+    const missing = await call(`/import/${profileToken}`, { headers: { 'user-agent': 'Mozilla/5.0' } })
+    expect(missing.status).toBe(400)
+    await missing.arrayBuffer()
+  })
+
+  test('停用订阅返回 403', async () => {
+    const upd = await call(`/api/profiles/${profileId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name: '我的订阅', enabled: false, encrypt_mode: 'none', encrypt_only: false }),
+    })
+    expect(upd.status).toBe(200)
+    await upd.arrayBuffer()
+    const res = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    expect(res.status).toBe(403)
+    await res.arrayBuffer()
+
+    const back = await call(`/api/profiles/${profileId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name: '我的订阅', enabled: true, encrypt_mode: 'none', encrypt_only: false }),
+    })
+    expect(back.status).toBe(200)
+    await back.arrayBuffer()
+  })
+
+  test('预览渲染返回 plan 与正文', async () => {
+    const res = await call(`/api/profiles/${profileId}/preview`, {
+      method: 'POST',
+      body: JSON.stringify({ target: 'mihomo', mode: 'full' }),
+    })
+    expect(res.status).toBe(200)
+    const payload = await json(res)
+    expect(payload.ok).toBe(true)
+    expect(payload.content).toContain('proxies:')
+  })
+
+  test('级联清理：预览 → 执行 → 空组兜底且修订号递增', async () => {
+    const preview = await call('/api/impact', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'delete', node_keys: [nodeKeys[0]] }),
+    })
+    expect(preview.status).toBe(200)
+    const previewBody = await json(preview)
+    expect(previewBody.will_delete_nodes).toBe(1)
+    expect(previewBody.profiles.length).toBe(1)
+    expect(previewBody.profiles[0].removed_nodes).toBe(1)
+    expect(previewBody.profiles[0].emptied_groups).toContain('选择')
+
+    const before = (await json(await call(`/api/profiles`))).profiles.find((p: Json) => p.id === profileId)
+    const cleanup = await call('/api/cleanup', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'delete', node_keys: [nodeKeys[0]] }),
+    })
+    expect(cleanup.status).toBe(200)
+    const cleanupBody = await json(cleanup)
+    expect(cleanupBody.affected_profile_ids).toContain(profileId)
+
+    const after = (await json(await call(`/api/profiles`))).profiles.find((p: Json) => p.id === profileId)
+    expect(after.revision).toBeGreaterThan(before.revision)
+
+    const nodes = await json(await call(`/api/nodes?sourceId=${sourceId}`))
+    expect(nodes.nodes.length).toBe(2)
+  })
+
+  test('删除源后节点与绑定全部清空，订阅输出 404', async () => {
+    const del = await call(`/api/sources/${sourceId}`, { method: 'DELETE' })
+    expect(del.status).toBe(200)
+    await del.arrayBuffer()
+
+    const nodes = await json(await call(`/api/nodes?sourceId=${sourceId}`))
+    expect(nodes.nodes.length).toBe(0)
+
+    const sub = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    expect(sub.status).toBe(404)
+    await sub.arrayBuffer()
+  })
+
+  test('远端源刷新：抓取 → 解析 → 节点入池 → 到期判断', async () => {
+    const remoteUrl = 'https://upstream.example.com/sub?token=abc'
+    let hits = 0
+    setOutboundHandler((request) => {
+      if (request.url.startsWith('https://upstream.example.com/')) {
+        hits += 1
+        return new Response(SAMPLE_URI_SUB, {
+          status: 200,
+          headers: {
+            'content-type': 'text/plain',
+            'subscription-userinfo': 'upload=10; download=20; total=1000; expire=1893456000',
+          },
+        })
+      }
+      return new Response('unexpected', { status: 500 })
+    })
+
+    const created = await call('/api/sources', {
+      method: 'POST',
+      body: JSON.stringify({ name: '远端源', kind: 'remote', url: remoteUrl }),
+    })
+    expect(created.status).toBe(201)
+    const remoteId = (await json(created)).id
+
+    const refreshed = await call(`/api/sources/${remoteId}/refresh`, { method: 'POST' })
+    expect(refreshed.status).toBe(200)
+    const payload = await json(refreshed)
+    expect(payload.stats.added).toBe(3)
+    expect(payload.format).toBe('uri')
+    expect(hits).toBe(1)
+
+    const nodes = await json(await call(`/api/nodes?sourceId=${remoteId}`))
+    expect(nodes.nodes.length).toBe(3)
+
+    // 源记录写入 userinfo 与成功时间
+    const sources = await json(await call('/api/sources'))
+    const row = (sources.sources as Json[]).find((s) => s.id === remoteId)
+    expect(row?.userinfo_total).toBe(1000)
+    expect(row?.userinfo_expire).toBe(1893456000)
+    expect(row?.last_success_at).toBeGreaterThan(0)
+    expect(row?.url_enc).toBeUndefined()
+    expect(row?.has_url).toBe(true)
+
+    // 审计表落一条成功记录
+    const db = await mf.getD1Database('DB')
+    const run = await db
+      .prepare('SELECT ok, added FROM refresh_runs WHERE source_id = ? ORDER BY id DESC LIMIT 1')
+      .bind(remoteId)
+      .first<{ ok: number; added: number }>()
+    expect(run?.ok).toBe(1)
+    expect(run?.added).toBe(3)
+
+    // 清理：删除远端源
+    const del = await call(`/api/sources/${remoteId}`, { method: 'DELETE' })
+    expect(del.status).toBe(200)
+    await del.arrayBuffer()
+    resetOutboundHandler()
+  })
+
+  test('远端源抓取失败：记录 last_error 且不产生节点', async () => {
+    setOutboundHandler(() => new Response('boom', { status: 500 }))
+    const created = await call('/api/sources', {
+      method: 'POST',
+      body: JSON.stringify({ name: '坏上游', kind: 'remote', url: 'https://broken.example.com/sub' }),
+    })
+    const badId = (await json(created)).id
+    // 重试 2 次仍 500 → 502
+    const res = await call(`/api/sources/${badId}/refresh`, { method: 'POST' })
+    expect(res.status).toBe(502)
+    await res.arrayBuffer()
+
+    const sources = await json(await call('/api/sources'))
+    const row = (sources.sources as Json[]).find((s) => s.id === badId)
+    expect(row?.last_error).toBeTruthy()
+    const nodes = await json(await call(`/api/nodes?sourceId=${badId}`))
+    expect(nodes.nodes.length).toBe(0)
+    resetOutboundHandler()
+
+    const del = await call(`/api/sources/${badId}`, { method: 'DELETE' })
+    await del.arrayBuffer()
+  })
+
+  test('未知 token 的 404 会进入负缓存（第二次仍 404）', async () => {
+    const first = await call('/sub/negative-cache-probe-token')
+    expect(first.status).toBe(404)
+    await first.arrayBuffer()
+    const second = await call('/sub/negative-cache-probe-token')
+    expect(second.status).toBe(404)
+    await second.arrayBuffer()
+  })
+
+  test('静态资源：根路径返回前端 HTML，未知路径按 SPA 回退', async () => {
+    const home = await workerFetch('/')
+    expect(home.status).toBe(200)
+    expect(home.headers.get('content-type')).toContain('text/html')
+    const html = await home.text()
+    expect(html).toContain('subfuse-theme')
+    expect(html).toContain('data-theme')
+
+    // 前端构建产物里的 JS/CSS 可访问
+    const assetMatch = html.match(/src="(\/assets\/[^"]+\.js)"/)
+    expect(assetMatch).not.toBeNull()
+    if (assetMatch?.[1]) {
+      const js = await workerFetch(assetMatch[1])
+      expect(js.status).toBe(200)
+      expect(js.headers.get('content-type')).toContain('javascript')
+      await js.arrayBuffer()
+    }
+
+    // 未知路径回退到 SPA 入口（不能 404，否则刷新 #/nodes 之类会白屏）
+    const spa = await workerFetch('/some/unknown/path')
+    expect(spa.status).toBe(200)
+    expect(await spa.text()).toContain('subfuse-theme')
+  })
+
+  test('静态资源不抢占 Worker 路由（/api 优先于 SPA 回退）', async () => {
+    // 未登录访问 /api/auth/session 必须拿到 API 的 JSON，而不是被 SPA 的 index.html 抢走
+    const res = await workerFetch('/api/auth/session')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type') ?? '').toContain('application/json')
+    const body = await json(res)
+    expect(body.authenticated).toBe(false)
+  })
+
+  test('登出后会话失效', async () => {
+    const out = await call('/api/auth/logout', { method: 'POST' })
+    expect(out.status).toBe(200)
+    await out.arrayBuffer()
+    const res = await workerFetch('/api/sources', { headers: { cookie } })
+    expect(res.status).toBe(401)
+    await res.arrayBuffer()
+  })
+})

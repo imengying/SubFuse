@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="robots" content="noindex" />
+    <title>SubFuse</title>
+    <script>
+      /* 首屏绘制前同步定好主题，防止闪白/闪黑。与 web/src/theme.ts 的 THEME_INIT_SCRIPT 一致 */
+      (function () {
+        try {
+          var t
+          try {
+            t = window.localStorage.getItem('subfuse-theme')
+          } catch (e) {}
+          if (t !== 'light' && t !== 'dark') {
+            t = 'dark'
+            try {
+              if (window.matchMedia('(prefers-color-scheme: light)').matches) t = 'light'
+            } catch (e) {}
+          }
+          document.documentElement.setAttribute('data-theme', t)
+          var m = document.querySelector('meta[name="theme-color"]')
+          if (m) m.setAttribute('content', t === 'light' ? '#eef2f8' : '#0a0a0a')
+        } catch (e) {}
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
