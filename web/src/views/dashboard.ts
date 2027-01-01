@@ -67,7 +67,7 @@ export function renderDashboard(
 
   const stats = el(
     'div',
-    { class: 'grid' },
+    { class: 'grid stats-grid' },
     statCard('上游源', String(state.sources.length), `${state.sources.filter((s) => s.enabled === 1).length} 个启用`),
     statCard('活跃节点', String(activeNodes.length), `失效 ${staleNodes.length} · 停用 ${disabledNodes.length}`),
     statCard('订阅链接', String(state.profiles.length), `${enabledProfiles.length} 个启用`),
@@ -188,7 +188,7 @@ export function renderDashboard(
                   ? el('span', { class: 'text-2xs break-words', text: `错误：${source.last_error}` })
                   : null,
               ),
-              el('span', { class: 'text-2xs muted', text: `每 ${source.fetch_interval_minutes} 分钟` }),
+              el('span', { class: 'text-2xs muted', text: source.kind === 'remote' ? `每 ${source.fetch_interval_minutes} 分钟` : '手工维护' }),
             )
           }),
         )
@@ -198,14 +198,17 @@ export function renderDashboard(
     { class: 'stack animate-page-in' },
     el(
       'div',
-      { class: 'row-wrap' },
+      { class: 'page-head' },
       el('h1', { class: 'page-title', text: '仪表板' }),
-      el('span', { class: 'spacer' }),
       refreshAll,
     ),
     stats,
-    card('协议分布', protocolList, '按活跃节点的协议统计'),
-    card('来源分布', sourceList, '按上游源统计活跃节点'),
+    el(
+      'div',
+      { class: 'dashboard-split' },
+      card('协议分布', protocolList, '按活跃节点的协议统计'),
+      card('来源分布', sourceList, '按上游源统计活跃节点'),
+    ),
     card('订阅链接', profileSummary, '多个输出可各自独立 Token', {
       action: el('button', {
         class: 'btn btn-sm',

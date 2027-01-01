@@ -1,22 +1,26 @@
-/** 登录页：用户名/密码 + 可选的人机验证（Turnstile）；失败内联报错（role=alert）。 */
-import { el } from '../ui/dom'
-import { asyncButton, field, note, textInput } from '../ui/components'
+/** 登录页：居中品牌 Logo + 用户名/密码 + 可选的人机验证（Turnstile）；失败内联报错（role=alert）。 */
+import { brandLogo, el, ICONS } from '../ui/dom'
+import { asyncButton, button, field, note, textInput } from '../ui/components'
 import { createTurnstileWidget, type TurnstileWidget } from '../ui/turnstile'
 import { apiErrorMessage, type ApiClient } from '../api'
-import { getCurrentTheme } from '../theme'
+import { applyTheme, getCurrentTheme, persistTheme, type ThemeName } from '../theme'
 
 export interface LoginOptions {
+  /** 站点名称（默认 SubFuse） */
+  appName?: string
   /** 后端 /api/auth/session 返回的 Turnstile 站点公钥；空字符串表示未启用 */
   turnstileSiteKey?: string
   onSuccess: () => void
+  onThemeChange?: () => void
 }
 
 export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
   const siteKey = (opts.turnstileSiteKey ?? '').trim()
+  const appName = opts.appName?.trim() || 'SubFuse'
 
-  const username = textInput('', 'admin')
+  const username = textInput('', '请输入用户名')
   username.autocomplete = 'username'
-  const password = textInput()
+  const password = textInput('', '请输入密码')
   password.type = 'password'
   password.autocomplete = 'current-password'
 
@@ -76,9 +80,32 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
       }
     },
   })
+  submit.classList.add('login-submit')
+
+  const themeToggle = button({
+    label: '',
+    iconPath: getCurrentTheme() === 'dark' ? ICONS.sun : ICONS.moon,
+    title: getCurrentTheme() === 'dark' ? '切换到浅色主题' : '切换到深色主题',
+    variant: 'quiet',
+    onClick: () => {
+      const next: ThemeName = getCurrentTheme() === 'dark' ? 'light' : 'dark'
+      persistTheme(next)
+      applyTheme(next)
+      widget?.destroy()
+      opts.onThemeChange?.()
+    },
+  })
+  themeToggle.classList.add('login-theme-toggle')
+
+  const brand = el(
+    'div',
+    { class: 'login-brand' },
+    el('div', { class: 'login-logo' }, brandLogo(52)),
+    el('h1', { class: 'login-title', text: appName }),
+  )
 
   const form = el('form', {
-    class: 'login-card stack',
+    class: 'login-card',
     attrs: { novalidate: true },
     on: {
       submit: (event) => {
@@ -88,15 +115,18 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
     },
   })
   form.append(
-    el('div', { class: 'row' }, el('span', { class: 'brand-mark', text: 'S' }), el('strong', { text: 'SubFuse' })),
-    el('p', { class: 'muted text-sm', text: '登录后管理源、节点与订阅链接。' }),
-    field({ label: '用户名' }, username),
-    field({ label: '密码' }, password),
+    brand,
+    el(
+      'div',
+      { class: 'login-fields' },
+      field({ label: '用户名' }, username),
+      field({ label: '密码' }, password),
+    ),
   )
-  if (widget) form.append(widget.element, el('p', { class: 'muted text-2xs', text: '登录前需要完成人机验证。' }))
+  if (widget) form.append(widget.element)
   form.append(errorHost, submit)
 
-  const wrap = el('div', { class: 'login-wrap animate-page-in' }, form)
+  const wrap = el('div', { class: 'login-wrap animate-page-in' }, themeToggle, form)
   queueMicrotask(() => username.focus())
   return wrap
 }

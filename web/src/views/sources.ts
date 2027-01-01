@@ -1,6 +1,6 @@
 /** 源管理：新增/编辑/删除远端源，手工源只看记录；单源刷新与全部刷新。 */
 import { el } from '../ui/dom'
-import { asyncButton, badge, confirmDialog, field, note, openDialog, switchField, textInput } from '../ui/components'
+import { asyncButton, badge, confirmDialog, field, note, openDialog, switchField, textareaInput, textInput } from '../ui/components'
 import { card } from '../ui/parts'
 import { formatDateTime, formatRelative } from '../ui/format'
 import { summarizeUsage } from '../ui/usage'
@@ -10,10 +10,46 @@ import { toast } from '../ui/toast'
 import type { AppState, SourceRow } from '../types'
 
 export function renderSources(api: ApiClient, state: AppState, reload: () => Promise<void>): HTMLElement {
+  const openManualImport = (source: SourceRow) => {
+    const contentInput = textareaInput('', '粘贴分享链接（vless/vmess/trojan/ss/hy2…）、Base64 订阅或 Clash YAML…')
+    const errorHost = el('div')
+    openDialog({
+      title: `导入节点到「${source.name}」`,
+      description: '支持明文分享链接、Base64 订阅与 Clash YAML，增量合并到当前源，不会覆盖已有节点。',
+      content: el('div', { class: 'stack' }, field({ label: '节点内容' }, contentInput), errorHost),
+      actions: [
+        { label: '取消', onClick: () => undefined },
+        {
+          label: '导入',
+          variant: 'primary',
+          onClick: async () => {
+            errorHost.replaceChildren()
+            if (!contentInput.value.trim()) {
+              errorHost.append(note('内容不能为空', 'danger', { alert: true }))
+              throw new Error('validation')
+            }
+            try {
+              const res = await api.post<{ stats: { added: number; updated: number } }>('/api/nodes/import', {
+                source_id: source.id,
+                content: contentInput.value,
+              })
+              toast(`导入完成：新增 ${res.stats.added} · 更新 ${res.stats.updated}`, 'success')
+              await reload()
+            } catch (err) {
+              const message = apiErrorMessage(err)
+              errorHost.append(note(message, 'danger', { alert: true }))
+              throw new Error(message)
+            }
+          },
+        },
+      ],
+    })
+  }
+
   const openEditor = (source: SourceRow | null) => {
     let kind: 'remote' | 'manual' = source?.kind ?? 'remote'
     let enabled = source ? source.enabled === 1 : true
-    const nameInput = textInput(source?.name ?? '', '例如：机场 A')
+    const nameInput = textInput(source?.name ?? '', '例如：机场 A / 自建节点')
     const urlInput = textInput(
       '',
       source?.has_url ? '留空表示不修改现有地址' : 'https://example.com/api/v1/client/subscribe?token=...',
@@ -25,11 +61,26 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
     }) as HTMLInputElement
     intervalInput.value = String(source?.fetch_interval_minutes ?? 720)
     const uaInput = textInput(source?.user_agent ?? '', '可选，自定义 User-Agent')
+    const manualContentInput = textareaInput('', '粘贴分享链接、Base64 订阅或 Clash YAML（也可创建后再导入）…')
     const errorHost = el('div')
 
     const urlField = field({ label: '上游地址', hint: '仅支持公网 http(s)；内网、回环与元数据地址会被拒绝' }, urlInput)
+    const remoteMetaGrid = el(
+      'div',
+      { class: 'form-grid form-grid-2' },
+      field({ label: '刷新间隔（分钟）', hint: '默认 720 分钟（12 小时）' }, intervalInput),
+      field({ label: 'User-Agent', hint: '留空使用默认标识' }, uaInput),
+    )
+    const manualContentField = field(
+      { label: '节点内容（可选）', hint: '填写后将在创建源时立即解析并导入节点' },
+      manualContentInput,
+    )
+
     const syncKindVisibility = () => {
-      urlField.style.display = kind === 'remote' ? '' : 'none'
+      const isRemote = kind === 'remote'
+      urlField.style.display = isRemote ? '' : 'none'
+      remoteMetaGrid.style.display = isRemote ? '' : 'none'
+      manualContentField.style.display = !source && !isRemote ? '' : 'none'
     }
     syncKindVisibility()
 
@@ -59,12 +110,8 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
       field({ label: '名称' }, nameInput),
       source ? null : field({ label: '类型' }, kindSwitch),
       urlField,
-      el(
-        'div',
-        { class: 'form-grid form-grid-2' },
-        field({ label: '刷新间隔（分钟）', hint: '默认 720 分钟（12 小时）' }, intervalInput),
-        field({ label: 'User-Agent' }, uaInput),
-      ),
+      remoteMetaGrid,
+      manualContentField,
       switchField('启用', enabled, (value) => {
         enabled = value
       }),
@@ -73,7 +120,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
 
     openDialog({
       title: source ? '编辑源' : '新增源',
-      description: source ? undefined : '远端源会被定时抓取并解析为节点；手工源通过节点池导入内容。',
+      description: source ? undefined : '远端订阅按间隔自动抓取；手工导入可直接粘贴节点内容并在列表中随时追加导入。',
       content,
       actions: [
         { label: '取消', onClick: () => undefined },
@@ -101,9 +148,22 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
                 fetch_interval_minutes: Number(intervalInput.value) || 720,
                 user_agent: uaInput.value.trim() || null,
               }
-              if (source) await api.put(`/api/sources/${source.id}`, body)
-              else await api.post('/api/sources', body)
-              toast(source ? '源已保存' : '源已创建', 'success')
+              if (source) {
+                await api.put(`/api/sources/${source.id}`, body)
+                toast('源已保存', 'success')
+              } else {
+                const created = await api.post<{ ok: boolean; id: number }>('/api/sources', body)
+                const initialContent = manualContentInput.value.trim()
+                if (kind === 'manual' && initialContent && created.id) {
+                  const imp = await api.post<{ stats: { added: number; updated: number } }>('/api/nodes/import', {
+                    source_id: created.id,
+                    content: initialContent,
+                  })
+                  toast(`源已创建，已导入 ${imp.stats.added} 个节点`, 'success')
+                } else {
+                  toast('源已创建', 'success')
+                }
+              }
               await reload()
             } catch (err) {
               const message = apiErrorMessage(err)
@@ -137,7 +197,12 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
               }
             },
           })
-        : null,
+        : el('button', {
+            class: 'btn btn-sm btn-primary',
+            text: '导入节点',
+            attrs: { type: 'button' },
+            on: { click: () => openManualImport(source) },
+          }),
       el('button', {
         class: 'btn btn-sm',
         text: '编辑',
@@ -219,7 +284,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
       : el('div', { class: 'list' }, ...rows)
 
   const addButton = el('button', {
-    class: 'btn btn-primary btn-sm',
+    class: 'btn btn-primary',
     text: '新增源',
     attrs: { type: 'button' },
     on: { click: () => openEditor(null) },
@@ -228,7 +293,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
   return el(
     'div',
     { class: 'stack animate-page-in' },
-    el('h1', { class: 'page-title', text: '源管理' }),
-    card('上游源', list, '远端源按刷新间隔抓取并解析；手工源由节点导入维护', { action: addButton }),
+    el('div', { class: 'page-head' }, el('h1', { class: 'page-title', text: '源管理' }), addButton),
+    card('上游源', list, '远端源按刷新间隔抓取并解析；手工源可直接粘贴导入节点'),
   )
 }

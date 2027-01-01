@@ -383,10 +383,10 @@ export function renderSubscriptions(
       { class: 'stack' },
       el(
         'div',
-        { class: 'list-item' },
+        { class: 'list-item list-item-sub' },
         el(
           'div',
-          { class: 'list-item-main' },
+          { class: 'list-item-main sub-item-main' },
           statusBadges,
           el('span', {
             class: 'muted text-2xs break-words',
@@ -416,7 +416,7 @@ export function renderSubscriptions(
       : el('div', { class: 'list' }, ...rows)
 
   const addButton = el('button', {
-    class: 'btn btn-primary btn-sm',
+    class: 'btn btn-primary',
     text: '新建订阅',
     attrs: { type: 'button' },
     on: { click: () => openEditor(null) },
@@ -425,7 +425,7 @@ export function renderSubscriptions(
   return el(
     'div',
     { class: 'stack animate-page-in' },
-    el('h1', { class: 'page-title', text: '订阅链接' }),
-    card('输出订阅', list, '同一批节点可以派生出多个订阅，各自带独立 Token 与访问控制', { action: addButton }),
+    el('div', { class: 'page-head' }, el('h1', { class: 'page-title', text: '订阅链接' }), addButton),
+    card('输出订阅', list, '同一批节点可以派生出多个订阅，各自带独立 Token 与访问控制'),
   )
 }

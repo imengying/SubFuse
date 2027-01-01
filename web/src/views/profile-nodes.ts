@@ -32,8 +32,8 @@ const PICKER_PAGE = 80
 export function createProfileNodesPanel(options: ProfileNodesPanelOptions): HTMLElement {
   const { api, profile, nodes, reload } = options
   const { view } = options
-  const host = el('div', { class: 'stack' })
-  const listHost = el('div', { class: 'stack' })
+  const host = el('div', { class: 'group-card' })
+  const listHost = el('div')
   const bodyId = `profile-nodes-body-${profile.id}`
 
   let expanded = view ? view.expandedPanels.has(profile.id) : false

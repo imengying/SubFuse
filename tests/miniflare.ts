@@ -106,7 +106,9 @@ function serveAsset(request: { url: string }): Response {
           ? 'text/javascript; charset=utf-8'
           : ext === '.css'
             ? 'text/css; charset=utf-8'
-            : 'application/octet-stream'
+            : ext === '.svg'
+              ? 'image/svg+xml'
+              : 'application/octet-stream'
     return new Response(body, { status: 200, headers: { 'content-type': type } })
   } catch {
     return new Response('not found', { status: 404 })

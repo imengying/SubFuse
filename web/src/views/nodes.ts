@@ -299,19 +299,11 @@ export function renderNodes(
   }
 
   const importButton = el('button', {
-    class: 'btn btn-primary btn-sm',
+    class: 'btn btn-primary',
     text: '导入节点',
     attrs: { type: 'button' },
     on: { click: openImport },
   })
-
-  const selectedButton = (label: string, action: 'delete' | 'disable') =>
-    el('button', {
-      class: `btn btn-sm${action === 'delete' ? ' btn-danger' : ''}`,
-      text: label,
-      attrs: { type: 'button' },
-      on: { click: () => runCleanup(action, [...view.selected]) },
-    })
 
   const toolbar = el(
     'div',
@@ -319,21 +311,29 @@ export function renderNodes(
     el('div', { class: 'toolbar-search' }, searchInput),
     statusSelect,
     sourceSelect,
-    el('span', { class: 'spacer' }),
-    el('button', {
-      class: 'btn btn-sm',
-      text: '停用所选',
-      attrs: { type: 'button' },
-      on: { click: () => runCleanup('disable', [...view.selected]) },
-    }),
-    selectedButton('删除所选', 'delete'),
+    el(
+      'div',
+      { class: 'toolbar-actions' },
+      el('button', {
+        class: 'btn',
+        text: '停用所选',
+        attrs: { type: 'button' },
+        on: { click: () => runCleanup('disable', [...view.selected]) },
+      }),
+      el('button', {
+        class: 'btn btn-danger',
+        text: '删除所选',
+        attrs: { type: 'button' },
+        on: { click: () => runCleanup('delete', [...view.selected]) },
+      }),
+    ),
   )
 
   rerenderList()
   return el(
     'div',
     { class: 'stack animate-page-in' },
-    el('div', { class: 'row-wrap' }, el('h1', { class: 'page-title', text: '节点池' }), importButton),
+    el('div', { class: 'page-head' }, el('h1', { class: 'page-title', text: '节点池' }), importButton),
     card('节点列表', el('div', { class: 'stack' }, toolbar, listHost), '按源与状态筛选；批量操作会先展示级联影响面'),
   )
 }

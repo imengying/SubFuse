@@ -76,6 +76,80 @@ export function icon(path: string, size = 16): SVGSVGElement {
   return svg
 }
 
+let logoUid = 0
+
+/** 品牌矢量 Logo（与 favicon.svg 一致；纯 DOM 创建，不碰 innerHTML） */
+export function brandLogo(size = 28): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg'
+  const id = `sf-g-${++logoUid}`
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('width', String(size))
+  svg.setAttribute('height', String(size))
+  svg.setAttribute('viewBox', '0 0 64 64')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.classList.add('brand-svg')
+
+  const defs = document.createElementNS(ns, 'defs')
+  const grad = document.createElementNS(ns, 'linearGradient')
+  grad.setAttribute('id', id)
+  grad.setAttribute('x1', '6')
+  grad.setAttribute('y1', '4')
+  grad.setAttribute('x2', '58')
+  grad.setAttribute('y2', '60')
+  grad.setAttribute('gradientUnits', 'userSpaceOnUse')
+  for (const [offset, color] of [
+    ['0%', '#6366f1'],
+    ['55%', '#3b82f6'],
+    ['100%', '#0ea5e9'],
+  ]) {
+    const stop = document.createElementNS(ns, 'stop')
+    stop.setAttribute('offset', offset)
+    stop.setAttribute('stop-color', color)
+    grad.append(stop)
+  }
+  defs.append(grad)
+  svg.append(defs)
+
+  const rect = document.createElementNS(ns, 'rect')
+  rect.setAttribute('x', '2')
+  rect.setAttribute('y', '2')
+  rect.setAttribute('width', '60')
+  rect.setAttribute('height', '60')
+  rect.setAttribute('rx', '16')
+  rect.setAttribute('fill', `url(#${id})`)
+  svg.append(rect)
+
+  const paths: [string, string][] = [
+    ['M16 20H24C29.5 20 31.5 32 37 32H48', '1'],
+    ['M16 44H24C29.5 44 31.5 32 37 32H48', '0.72'],
+    ['M42 25L49 32L42 39', '1'],
+  ]
+  for (const [d, opacity] of paths) {
+    const p = document.createElementNS(ns, 'path')
+    p.setAttribute('d', d)
+    p.setAttribute('stroke', '#ffffff')
+    p.setAttribute('stroke-width', '5')
+    p.setAttribute('stroke-linecap', 'round')
+    p.setAttribute('stroke-linejoin', 'round')
+    if (opacity !== '1') p.setAttribute('stroke-opacity', opacity)
+    svg.append(p)
+  }
+  for (const [cy, opacity] of [
+    ['20', '1'],
+    ['44', '0.82'],
+  ]) {
+    const c = document.createElementNS(ns, 'circle')
+    c.setAttribute('cx', '16')
+    c.setAttribute('cy', cy)
+    c.setAttribute('r', '3.5')
+    c.setAttribute('fill', '#ffffff')
+    if (opacity !== '1') c.setAttribute('fill-opacity', opacity)
+    svg.append(c)
+  }
+  return svg
+}
+
 /** 常用图标路径（lucide 风格，内联避免额外依赖） */
 export const ICONS = {
   plus: 'M5 12h14M12 5v14',

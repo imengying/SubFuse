@@ -29,14 +29,22 @@ export function renderPreview(
   state: AppState,
   view: PreviewState,
   rerender: () => void,
+  navigate?: (page: string) => void,
 ): HTMLElement {
-  if (view.profileId === null && state.profiles.length > 0) {
+  const hasProfiles = state.profiles.length > 0
+  if (hasProfiles && !state.profiles.some((p) => p.id === view.profileId)) {
     view.profileId = state.profiles[0].id
+  }
+  if (!hasProfiles) {
+    view.profileId = null
   }
 
   const runPreview = async () => {
     const profile = state.profiles.find((p) => p.id === view.profileId)
-    if (!profile) return
+    if (!profile) {
+      rerender()
+      return
+    }
     view.loading = true
     view.error = null
     rerender()
@@ -55,19 +63,24 @@ export function renderPreview(
     }
   }
 
-  // 首次进入（还没有结果且没在加载）自动生成一次，别让用户对着空面板猜
-  if (!view.loading && !view.result && !view.error && view.profileId !== null) {
+  // 首次进入（有订阅且还没有结果）自动生成一次，别让用户对着空面板猜
+  if (hasProfiles && !view.loading && !view.result && !view.error && view.profileId !== null) {
     queueMicrotask(() => void runPreview())
   }
 
   const profileSelect = el(
     'select',
-    { class: 'select' },
-    ...state.profiles.map((p) => el('option', { text: p.name, attrs: { value: String(p.id) } })),
+    {
+      class: 'select preview-select',
+      attrs: { 'aria-label': '选择订阅', disabled: !hasProfiles },
+    },
+    ...(hasProfiles
+      ? state.profiles.map((p) => el('option', { text: p.name, attrs: { value: String(p.id) } }))
+      : [el('option', { text: '暂无订阅（请先创建）', attrs: { value: '' } })]),
   ) as HTMLSelectElement
   profileSelect.value = view.profileId !== null ? String(view.profileId) : ''
   profileSelect.addEventListener('change', () => {
-    view.profileId = Number(profileSelect.value)
+    view.profileId = profileSelect.value ? Number(profileSelect.value) : null
     void runPreview()
   })
 
@@ -76,7 +89,8 @@ export function renderPreview(
     view.target,
     (value) => {
       view.target = value
-      void runPreview()
+      if (hasProfiles) void runPreview()
+      else rerender()
     },
     '目标客户端',
   )
@@ -89,10 +103,18 @@ export function renderPreview(
     view.mode,
     (value) => {
       view.mode = value as 'full' | 'nodes'
-      void runPreview()
+      if (hasProfiles) void runPreview()
+      else rerender()
     },
     '模板模式',
   )
+
+  const regenerateButton = asyncButton({
+    label: '重新生成',
+    variant: 'primary',
+    disabled: !hasProfiles,
+    onClick: runPreview,
+  })
 
   const toolbar = el(
     'div',
@@ -101,25 +123,29 @@ export function renderPreview(
     targetSegment,
     modeSegment,
     el('span', { class: 'spacer' }),
-    asyncButton({
-      label: '重新生成',
-      variant: 'primary',
-      size: 'sm',
-      onClick: runPreview,
-    }),
+    regenerateButton,
   )
 
   const bodyHost = el('div', { class: 'stack' })
 
-  if (state.profiles.length === 0) {
-    bodyHost.append(
-      el(
-        'div',
-        { class: 'empty' },
-        el('strong', { text: '还没有订阅链接' }),
-        el('span', { text: '先到「订阅链接」创建一个订阅，再回来预览生成结果。' }),
-      ),
+  if (!hasProfiles) {
+    const empty = el(
+      'div',
+      { class: 'empty' },
+      el('strong', { text: '还没有订阅链接' }),
+      el('span', { text: '先到「订阅链接」创建一个订阅，再回来预览生成结果。' }),
     )
+    if (navigate) {
+      empty.append(
+        el('button', {
+          class: 'btn btn-primary btn-sm',
+          text: '前往新建订阅',
+          attrs: { type: 'button' },
+          on: { click: () => navigate('subscriptions') },
+        }),
+      )
+    }
+    bodyHost.append(empty)
   } else if (view.loading) {
     bodyHost.append(el('div', { class: 'skeleton skeleton-block' }))
   } else if (view.error) {
@@ -200,7 +226,7 @@ export function renderPreview(
   return el(
     'div',
     { class: 'stack animate-page-in' },
-    el('h1', { class: 'page-title', text: '生成配置' }),
+    el('div', { class: 'page-head' }, el('h1', { class: 'page-title', text: '生成配置' })),
     card('预览', el('div', { class: 'stack' }, toolbar, bodyHost), '与 /sub/<token> 使用同一套解析与渲染逻辑'),
   )
 }

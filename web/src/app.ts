@@ -1,7 +1,7 @@
 /**
  * 应用外壳：登录态检查、页头、导航（桌面顶部 / 移动底栏互斥）、主题切换、页面路由。
  */
-import { clear, el, icon, ICONS, mount } from './ui/dom'
+import { brandLogo, clear, el, icon, ICONS, mount } from './ui/dom'
 import { button } from './ui/components'
 import { applyTheme, getCurrentTheme, persistTheme, type ThemeName } from './theme'
 import { apiErrorMessage, createApiClient, type ApiClient } from './api'
@@ -13,7 +13,7 @@ import { renderNodes, type NodesViewState } from './views/nodes'
 import { renderSubscriptions, type SubscriptionsViewState } from './views/subscriptions'
 import { renderPreview, type PreviewState } from './views/preview'
 import { renderSettings } from './views/settings'
-import type { AppState, NodeItem, PreviewResult, ProfileBundle } from './types'
+import type { AppState, NodeItem, ProfileBundle } from './types'
 
 type PageId = 'dashboard' | 'sources' | 'nodes' | 'subscriptions' | 'preview' | 'settings'
 
@@ -35,6 +35,7 @@ export function bootApp(root: HTMLElement): void {
   let state: AppState | null = null
   let nodes: NodeItem[] = []
   let page: PageId = readPageFromHash()
+  let appName = 'SubFuse'
   /** 登录页需要的人机验证站点公钥（后端 /api/auth/session 返回；空表示未启用） */
   let turnstileSiteKey = ''
 
@@ -65,6 +66,8 @@ export function bootApp(root: HTMLElement): void {
 
   async function loadState(): Promise<void> {
     state = await api.get<AppState>('/api/state')
+    appName = state.appName || 'SubFuse'
+    document.title = appName
     if (state.turnstileSiteKey !== undefined) {
       turnstileSiteKey = state.turnstileSiteKey
     }
@@ -100,30 +103,20 @@ export function bootApp(root: HTMLElement): void {
 
   function openPreview(profile: ProfileBundle): void {
     previewView.profileId = profile.id
+    previewView.target = profile.default_target || 'mihomo'
+    previewView.mode = profile.template_mode === 'nodes' ? 'nodes' : 'full'
     previewView.result = null
     previewView.error = null
+    previewView.loading = false
     navigate('preview')
-    void api
-      .post<PreviewResult>(`/api/profiles/${profile.id}/preview`, {
-        target: previewView.target,
-        mode: previewView.mode,
-      })
-      .then((result) => {
-        previewView.result = result
-        render()
-      })
-      .catch((err) => {
-        previewView.error = apiErrorMessage(err)
-        render()
-      })
   }
 
   function renderHeader(): HTMLElement {
     const brand = el(
       'div',
       { class: 'brand' },
-      el('span', { class: 'brand-mark', text: 'S' }),
-      el('span', { text: state?.appName ?? 'SubFuse' }),
+      brandLogo(26),
+      el('span', { text: state?.appName ?? appName }),
     )
 
     const topNav = el('nav', { class: 'top-nav', attrs: { 'aria-label': '主导航' } })
@@ -206,15 +199,23 @@ export function bootApp(root: HTMLElement): void {
       case 'subscriptions':
         return renderSubscriptions(api, state, nodes, reload, openPreview, subscriptionsView)
       case 'preview':
-        return renderPreview(api, state, previewView, () => render())
+        return renderPreview(api, state, previewView, () => render(), (next) => navigate(next as PageId))
       case 'settings':
-        return renderSettings(api, state, reload)
+        return renderSettings(api, reload)
     }
   }
 
   function render(): void {
     if (!state) {
-      mount(root, renderLogin(api, { turnstileSiteKey, onSuccess: () => void reload() }))
+      mount(
+        root,
+        renderLogin(api, {
+          appName,
+          turnstileSiteKey,
+          onSuccess: () => void reload(),
+          onThemeChange: () => render(),
+        }),
+      )
       return
     }
     clear(root)
@@ -236,8 +237,12 @@ export function bootApp(root: HTMLElement): void {
   // 首个加载：先探会话，再取数据
   void (async () => {
     try {
-      const session = await api.get<{ authenticated: boolean; turnstileSiteKey?: string }>('/api/auth/session')
+      const session = await api.get<{ authenticated: boolean; turnstileSiteKey?: string; appName?: string }>('/api/auth/session')
       turnstileSiteKey = session.turnstileSiteKey ?? ''
+      if (session.appName) {
+        appName = session.appName
+        document.title = appName
+      }
       if (!session.authenticated) {
         render()
         return

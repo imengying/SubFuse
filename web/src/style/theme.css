@@ -61,11 +61,11 @@
   --success-note-bg: color-mix(in oklab, var(--color-green-500) 12%, transparent);
   --success-note-border: color-mix(in oklab, var(--color-green-500) 32%, transparent);
 
-  --btn-primary-bg: color-mix(in oklab, var(--color-primary-500) 20%, transparent);
-  --btn-primary-bg-hover: color-mix(in oklab, var(--color-primary-500) 30%, transparent);
-  --btn-primary-bg-active: color-mix(in oklab, var(--color-primary-500) 40%, transparent);
-  --btn-primary-border: color-mix(in oklab, var(--color-primary-500) 50%, transparent);
-  --btn-primary-border-hover: color-mix(in oklab, var(--color-primary-400) 70%, transparent);
+  --btn-primary-bg: #4f46e5;
+  --btn-primary-bg-hover: #6366f1;
+  --btn-primary-bg-active: #4338ca;
+  --btn-primary-border: color-mix(in oklab, #818cf8 55%, transparent);
+  --btn-primary-border-hover: color-mix(in oklab, #a5b4fc 75%, transparent);
   --btn-primary-fg: #fff;
 
   --btn-danger-bg: color-mix(in oklab, var(--color-red-500) 20%, transparent);
@@ -206,12 +206,12 @@
   --success-note-bg: color-mix(in oklab, var(--color-green-500) 12%, transparent);
   --success-note-border: color-mix(in oklab, var(--color-green-500) 40%, transparent);
 
-  --btn-primary-bg: var(--btn-outline-bg);
-  --btn-primary-bg-hover: var(--btn-outline-bg-hover);
-  --btn-primary-bg-active: #e6edfb;
+  --btn-primary-bg: #2563eb;
+  --btn-primary-bg-hover: #1d4ed8;
+  --btn-primary-bg-active: #1e40af;
   --btn-primary-border: #2563eb;
   --btn-primary-border-hover: #1d4ed8;
-  --btn-primary-fg: #2563eb;
+  --btn-primary-fg: #ffffff;
 
   --btn-danger-bg: #fef2f2;
   --btn-danger-bg-hover: #fee2e2;

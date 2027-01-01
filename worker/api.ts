@@ -69,9 +69,15 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
 
     const path = url.pathname
     if (path === '/api/auth/session') {
+      const [authenticated, siteKey, appName] = await Promise.all([
+        isAuthenticated(request, env),
+        turnstileSiteKey(env),
+        resolveAppName(env),
+      ])
       return json({
-        authenticated: await isAuthenticated(request, env),
-        turnstileSiteKey: await turnstileSiteKey(env),
+        authenticated,
+        turnstileSiteKey: siteKey,
+        appName,
       })
     }
     if (path === '/api/auth/login' && request.method === 'POST') return await handleLogin(request, env)
