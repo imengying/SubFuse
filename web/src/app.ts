@@ -230,13 +230,6 @@ export function bootApp(root: HTMLElement): void {
     }
   }
 
-  function renderFooter(): HTMLElement {
-    return el('footer', {
-      class: 'app-footer',
-      text: `${state?.appName ?? appName} · Cloudflare Workers + D1 + Rust WASM`,
-    })
-  }
-
   function render(): void {
     if (!state) {
       mount(
@@ -253,7 +246,7 @@ export function bootApp(root: HTMLElement): void {
     clear(root)
     root.append(
       renderHeader(),
-      el('main', { class: 'main' }, renderPage(), renderFooter()),
+      el('main', { class: 'main' }, renderPage()),
       renderBottomNav(),
     )
   }

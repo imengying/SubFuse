@@ -1778,22 +1778,6 @@ body::before {
   color: var(--danger-note-fg);
 }
 
-/* 快捷操作 3 列网格 */
-.quick-grid {
-  display: grid;
-  gap: 10px;
-  grid-template-columns: 1fr;
-}
-@media (min-width: 640px) {
-  .quick-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-.quick-grid .btn {
-  width: 100%;
-  min-height: 40px;
-}
-
 /* 行内图标操作按钮（SubBoost 极简风格） */
 .icon-act {
   width: 32px;
@@ -1920,11 +1904,22 @@ body::before {
   border-radius: 12px;
 }
 
-/* 简洁底部页脚 */
-.app-footer {
-  margin-top: 32px;
-  padding: 8px 0 12px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--fg-35);
+/* Turnstile 人机验证：验证通过后平滑淡出并隐藏 */
+.turnstile-section {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  opacity: 1;
+  transition: opacity 180ms ease;
+}
+.turnstile-section .cf-turnstile {
+  width: 100%;
+}
+.turnstile-section.turnstile-hiding {
+  opacity: 0;
+  pointer-events: none;
+}
+.turnstile-section[hidden],
+.login-fields [hidden] {
+  display: none !important;
 }

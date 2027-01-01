@@ -1,6 +1,6 @@
 /** 仪表板：SubBoost 风格顶部状态横幅 + 4 卡 KPI + 协议进度条 + 源健康 + 快捷操作。 */
 import { el, icon, ICONS } from '../ui/dom'
-import { asyncButton, attachSpotlight, badge, button, card, emptyState } from '../ui/parts'
+import { asyncButton, attachSpotlight, badge, card, emptyState } from '../ui/parts'
 import { protocolBadge } from '../ui/components'
 import { formatRelative } from '../ui/format'
 import { summarizeUsage } from '../ui/usage'
@@ -283,32 +283,6 @@ export function renderDashboard(
     icon(ICONS.arrowRight, 14),
   )
 
-  // 底部快捷操作卡
-  const quickActions = card(
-    '快捷操作',
-    el(
-      'div',
-      { class: 'quick-grid' },
-      button({
-        label: '导入 / 管理源',
-        iconPath: ICONS.server,
-        onClick: () => navigate('sources'),
-      }),
-      button({
-        label: '创建订阅链接',
-        iconPath: ICONS.link,
-        onClick: () => navigate('subscriptions'),
-      }),
-      button({
-        label: '生成配置预览',
-        iconPath: ICONS.sparkles,
-        onClick: () => navigate('preview'),
-      }),
-    ),
-    undefined,
-    { iconPath: ICONS.activity },
-  )
-
   return el(
     'div',
     { class: 'stack animate-page-in' },
@@ -326,6 +300,5 @@ export function renderDashboard(
         action: manageSourcesBtn,
       }),
     ),
-    quickActions,
   )
 }

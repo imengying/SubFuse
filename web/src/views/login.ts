@@ -25,8 +25,13 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
   password.type = 'password'
   password.autocomplete = 'current-password'
 
-  const errorHost = el('div')
+  const errorHost = el('div', { attrs: { hidden: true } })
+  const clearError = (): void => {
+    errorHost.replaceChildren()
+    errorHost.hidden = true
+  }
   const showError = (message: string): void => {
+    errorHost.hidden = false
     errorHost.replaceChildren(note(message, 'danger', { alert: true }))
   }
 
@@ -36,6 +41,7 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
       siteKey,
       theme: getCurrentTheme(),
       onError: (message) => showError(message),
+      onVerified: () => clearError(),
     })
   }
 
@@ -45,7 +51,7 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
     pendingLabel: '登录中…',
     type: 'submit',
     onClick: async () => {
-      errorHost.replaceChildren()
+      clearError()
       const name = username.value.trim()
       const pass = password.value
       if (!name || !pass) {

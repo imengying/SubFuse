@@ -3,7 +3,7 @@
  *
  * 脚本按需注入（仅登录页且配置了站点公钥时才加载），显式渲染模式：
  *   - 没配置 siteKey 时整个区块不渲染（后端也不校验）
- *   - 校验通过后把区块收起，失败/过期再展开并给出中文错误
+ *   - 校验通过后短暂停留确认，随即自动淡出并隐藏；过期/失败/重置时自动重新展示
  *   - 主题切换需要销毁重建组件（Turnstile 只在 render 时读一次主题）
  */
 import { el } from './dom'
@@ -39,6 +39,9 @@ declare global {
 
 const SCRIPT_URL = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
 const LOAD_TIMEOUT_MS = 10_000
+/** 验证通过后保留极短视觉确认时间再自动隐藏 */
+const AUTO_HIDE_DELAY_MS = 400
+const AUTO_HIDE_FADE_MS = 180
 /** 这些错误码是配置问题，重试也没用，不要自动重置陷入死循环 */
 const CONFIG_ERRORS = new Set(['110100', '110110', '110200', '400020'])
 
@@ -103,6 +106,7 @@ export interface TurnstileOptions {
   siteKey: string
   theme: 'light' | 'dark'
   onError: (message: string) => void
+  onVerified?: () => void
 }
 
 export function createTurnstileWidget(options: TurnstileOptions): TurnstileWidget {
@@ -114,8 +118,44 @@ export function createTurnstileWidget(options: TurnstileOptions): TurnstileWidge
   let failed = false
   let mounted = false
   let disposed = false
+  let hideDelayTimer: number | undefined
+  let hideDoneTimer: number | undefined
+
+  const cancelHideTimers = (): void => {
+    if (hideDelayTimer !== undefined) {
+      window.clearTimeout(hideDelayTimer)
+      hideDelayTimer = undefined
+    }
+    if (hideDoneTimer !== undefined) {
+      window.clearTimeout(hideDoneTimer)
+      hideDoneTimer = undefined
+    }
+  }
+
+  const showSection = (): void => {
+    cancelHideTimers()
+    section.classList.remove('turnstile-hiding')
+    section.hidden = false
+  }
+
+  const scheduleAutoHide = (): void => {
+    cancelHideTimers()
+    if (section.hidden) return
+    hideDelayTimer = window.setTimeout(() => {
+      hideDelayTimer = undefined
+      if (disposed || !token) return
+      section.classList.add('turnstile-hiding')
+      hideDoneTimer = window.setTimeout(() => {
+        hideDoneTimer = undefined
+        if (disposed || !token) return
+        section.hidden = true
+        section.classList.remove('turnstile-hiding')
+      }, AUTO_HIDE_FADE_MS)
+    }, AUTO_HIDE_DELAY_MS)
+  }
 
   const removeWidget = (): void => {
+    cancelHideTimers()
     if (widgetId !== undefined && window.turnstile) {
       try {
         window.turnstile.remove?.(widgetId)
@@ -134,6 +174,7 @@ export function createTurnstileWidget(options: TurnstileOptions): TurnstileWidge
       await loadScript()
     } catch {
       mounted = false
+      showSection()
       options.onError('人机验证组件加载失败，请检查网络后重试')
       return
     }
@@ -149,29 +190,30 @@ export function createTurnstileWidget(options: TurnstileOptions): TurnstileWidge
       callback: (value: string) => {
         token = value
         failed = false
-        section.hidden = true
+        options.onVerified?.()
+        scheduleAutoHide()
       },
       'expired-callback': () => {
         token = ''
-        section.hidden = false
+        showSection()
       },
       'timeout-callback': () => {
         token = ''
         failed = true
-        section.hidden = false
+        showSection()
         options.onError('人机验证超时，请点击登录重试')
       },
       'error-callback': (errorCode?: string) => {
         token = ''
         failed = true
-        section.hidden = false
+        showSection()
         options.onError(formatTurnstileError(errorCode))
         return CONFIG_ERRORS.has(String(errorCode ?? '').trim())
       },
       'unsupported-callback': () => {
         token = ''
         failed = true
-        section.hidden = false
+        showSection()
         options.onError('当前浏览器不支持人机验证组件，请更换浏览器')
       },
     })
@@ -186,7 +228,11 @@ export function createTurnstileWidget(options: TurnstileOptions): TurnstileWidge
       if (widgetId !== undefined && window.turnstile?.getResponse) {
         try {
           const value = window.turnstile.getResponse(widgetId)
-          if (value) token = value
+          if (value) {
+            token = value
+            options.onVerified?.()
+            scheduleAutoHide()
+          }
           return value ?? ''
         } catch {
           return ''
@@ -198,7 +244,7 @@ export function createTurnstileWidget(options: TurnstileOptions): TurnstileWidge
       if (disposed || !key) return
       token = ''
       failed = false
-      section.hidden = false
+      showSection()
       if (widgetId !== undefined && window.turnstile) window.turnstile.reset?.(widgetId)
       else void mount()
     },
@@ -208,7 +254,7 @@ export function createTurnstileWidget(options: TurnstileOptions): TurnstileWidge
       removeWidget()
       token = ''
       failed = false
-      section.hidden = false
+      showSection()
       void mount()
     },
     failed: () => failed,
