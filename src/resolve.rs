@@ -14,7 +14,6 @@ pub struct ProfileSpec {
     pub mode: String,
     pub target: String,
     pub name_template: Option<String>,
-    pub userinfo_strategy: String,
 }
 
 impl Default for ProfileSpec {
@@ -24,7 +23,6 @@ impl Default for ProfileSpec {
             mode: "full".into(),
             target: "mihomo".into(),
             name_template: None,
-            userinfo_strategy: "passthrough".into(),
         }
     }
 }

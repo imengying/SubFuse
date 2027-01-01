@@ -93,7 +93,7 @@ describe('节点编辑', () => {
     call('/api/nodes/edit', { method: 'POST', body: JSON.stringify(body) })
 
   const subText = async (): Promise<string> =>
-    (await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
+    (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
 
   beforeAll(async () => {
     resetOutboundHandler()

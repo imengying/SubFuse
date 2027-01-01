@@ -8,7 +8,6 @@ import { parseMasterKeys } from './crypto'
 import { clientIp, errorResponse, json, readJson } from './http'
 import { pregenerateAll, pregenerateProfiles } from './pregenerate'
 import { loadNodesByKeys } from './subscription/build'
-import { ensureShortCode, revokeShortCode, rotateShortCode } from './short-code'
 import { API_POLICY, consumeRateLimit } from './rate-limit'
 import {
   readTurnstileSettings,
@@ -106,20 +105,11 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
     if (path === '/api/nodes/edit' && request.method === 'POST') return await editNodeApi(request, env)
 
     if (path === '/api/profiles' && request.method === 'GET') {
-      return json({ profiles: await withShortCodes(env, await listProfiles(env, parseMasterKeys(env.MASTER_KEY)), url.toString()) })
+      return json({ profiles: await listProfiles(env, parseMasterKeys(env.MASTER_KEY)) })
     }
     if (path === '/api/profiles' && request.method === 'POST') return await postProfile(request, env)
     if (path.startsWith('/api/profiles/') && path.endsWith('/reset-token') && request.method === 'POST') {
       return await resetToken(env, path)
-    }
-    if (path.startsWith('/api/profiles/') && path.endsWith('/short-link') && request.method === 'POST') {
-      return await postShortLink(request, env, path, 'ensure')
-    }
-    if (path.startsWith('/api/profiles/') && path.endsWith('/short-link/rotate') && request.method === 'POST') {
-      return await postShortLink(request, env, path, 'rotate')
-    }
-    if (path.startsWith('/api/profiles/') && path.endsWith('/short-link') && request.method === 'DELETE') {
-      return await delShortLink(env, path)
     }
     if (path.startsWith('/api/profiles/') && path.endsWith('/nodes') && request.method === 'GET') {
       return await getProfileNodes(env, path)
@@ -153,24 +143,6 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
     const message = err instanceof Error ? err.message : '内部错误'
     return errorResponse(500, 'INTERNAL_ERROR', message)
   }
-}
-
-/** 给 Profile 列表补上 short_code / short_link（一次性查表，避免每个 profile 一次查询） */
-async function withShortCodes(
-  env: Env,
-  profiles: Awaited<ReturnType<typeof listProfiles>>,
-  url: string,
-): Promise<(Awaited<ReturnType<typeof listProfiles>>[number] & { short_code: string | null; short_link: string | null })[]> {
-  const { results } = await env.DB.prepare('SELECT code, profile_id FROM profile_short_codes').all<{
-    code: string
-    profile_id: number
-  }>()
-  const byProfile = new Map((results ?? []).map((r) => [r.profile_id, r.code]))
-  const origin = new URL(url).origin
-  return profiles.map((p) => {
-    const code = byProfile.get(p.id) ?? null
-    return { ...p, short_code: code, short_link: code ? `${origin}/s/${code}` : null }
-  })
 }
 
 async function isAuthenticated(request: Request, env: Env): Promise<boolean> {
@@ -252,7 +224,7 @@ async function getState(env: Env, request: Request): Promise<Response> {
   ])
   return json({
     sources: sources.map(redactSource),
-    profiles: await withShortCodes(env, profiles, request.url),
+    profiles,
     appName,
     turnstileSiteKey: siteKey,
     masterKeyConfigured: ring.keys.length > 0,
@@ -484,12 +456,6 @@ function profileBody(body: Record<string, unknown>, existing?: ProfileInput): Pr
     template_mode: (body.template_mode as ProfileInput['template_mode']) ?? existing?.template_mode,
     default_target: typeof body.default_target === 'string' ? body.default_target : existing?.default_target,
     name_template: body.name_template === undefined ? existing?.name_template : (body.name_template as string | null),
-    encrypt_mode: typeof body.encrypt_mode === 'string' ? body.encrypt_mode : existing?.encrypt_mode,
-    encrypt_only: body.encrypt_only === undefined ? existing?.encrypt_only : Boolean(body.encrypt_only),
-    age_recipient: body.age_recipient === undefined ? existing?.age_recipient : (body.age_recipient as string | null),
-    passphrase: body.passphrase === undefined ? existing?.passphrase : (body.passphrase as string | null),
-    access_key: body.access_key === undefined ? existing?.access_key : (body.access_key as string | null),
-    userinfo_strategy: typeof body.userinfo_strategy === 'string' ? body.userinfo_strategy : existing?.userinfo_strategy,
     sort_order: typeof body.sort_order === 'number' ? body.sort_order : existing?.sort_order,
   }
 }
@@ -536,10 +502,6 @@ async function putProfile(request: Request, env: Env, path: string): Promise<Res
     template_mode: existing.template_mode as 'full' | 'nodes',
     default_target: existing.default_target,
     name_template: existing.name_template,
-    encrypt_mode: existing.encrypt_mode,
-    encrypt_only: existing.encrypt_only === 1,
-    age_recipient: existing.age_recipient,
-    userinfo_strategy: existing.userinfo_strategy,
   })
   await updateProfile(env, parseMasterKeys(env.MASTER_KEY), id, input)
   await pregenerateProfiles(env, [id])
@@ -557,29 +519,8 @@ async function resetToken(env: Env, path: string): Promise<Response> {
   const id = Number(path.split('/')[3])
   if (!Number.isFinite(id)) throw new ApiError(400, 'BAD_REQUEST', '无效的订阅 ID')
   const token = await resetProfileToken(env, parseMasterKeys(env.MASTER_KEY), id)
+  await pregenerateProfiles(env, [id])
   return json({ ok: true, token })
-}
-
-async function postShortLink(
-  request: Request,
-  env: Env,
-  path: string,
-  mode: 'ensure' | 'rotate',
-): Promise<Response> {
-  const profileId = Number(path.split('/')[3])
-  if (!Number.isFinite(profileId)) throw new ApiError(400, 'BAD_REQUEST', '无效的订阅 ID')
-  const profile = await getProfile(env, profileId)
-  if (!profile) throw new ApiError(404, 'NOT_FOUND', '订阅不存在')
-  const code = mode === 'rotate' ? await rotateShortCode(env, profileId) : await ensureShortCode(env, profileId)
-  const origin = new URL(request.url).origin
-  return json({ ok: true, code, short_link: `${origin}/s/${code}` })
-}
-
-async function delShortLink(env: Env, path: string): Promise<Response> {
-  const profileId = Number(path.split('/')[3])
-  if (!Number.isFinite(profileId)) throw new ApiError(400, 'BAD_REQUEST', '无效的订阅 ID')
-  await revokeShortCode(env, profileId)
-  return json({ ok: true })
 }
 
 async function getProfileNodes(env: Env, path: string): Promise<Response> {
@@ -702,7 +643,6 @@ async function previewProfile(request: Request, env: Env, path: string): Promise
       mode: body.mode ?? profile.template_mode,
       target: body.target ?? profile.default_target,
       name_template: profile.name_template,
-      userinfo_strategy: profile.userinfo_strategy,
     },
     nodes,
     selections: profileNodes.map((pn) => ({

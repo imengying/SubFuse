@@ -1,6 +1,5 @@
-//! JS ↔ WASM 边界：5 个导出（`edit_node` 用于编辑节点：合并补丁 + 校验 + 重算身份）。
+//! JS ↔ WASM 边界：4 个导出（parse_sources / plan_profile / render_profile / edit_node）。
 
-pub mod age;
 pub mod capability;
 pub mod edit;
 pub mod identity;
@@ -10,7 +9,6 @@ pub mod parse;
 pub mod render;
 pub mod resolve;
 pub mod util;
-
 
 use wasm_bindgen::prelude::*;
 
@@ -66,17 +64,6 @@ pub fn edit_node(req: &str) -> String {
     serde_json::to_string(&response).unwrap_or_else(|e| error_json("serialize_failed", &e.to_string()))
 }
 
-/// age v1 加密（x25519 多收件人 / passphrase，可选 ASCII armor）。
-#[wasm_bindgen]
-pub fn age_encrypt(req: &str) -> String {
-    let request: crate::age::AgeRequest = match serde_json::from_str(req) {
-        Ok(r) => r,
-        Err(e) => return error_json("bad_request", &format!("请求 JSON 无效: {e}")),
-    };
-    let response = crate::age::handle(request);
-    serde_json::to_string(&response).unwrap_or_else(|e| error_json("serialize_failed", &e.to_string()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,7 +89,7 @@ mod tests {
     fn render_profile_endpoint_produces_mihomo_yaml() {
         let req = serde_json::json!({
             "plan": {
-                "profile": {"name": "p", "mode": "full", "target": "mihomo", "userinfo_strategy": "passthrough"},
+                "profile": {"name": "p", "mode": "full", "target": "mihomo"},
                 "nodes": [{
                     "node_key": "k1",
                     "source_name": "S",
@@ -169,19 +156,5 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["ok"], false);
         assert_eq!(v["error"]["code"], "bad_request");
-    }
-
-    #[test]
-    fn age_endpoint_encrypts_passphrase() {
-        let req = serde_json::json!({
-            "mode": "passphrase",
-            "passphrase": "pw",
-            "encoding": "utf8",
-            "data": "hello"
-        });
-        let out = age_encrypt(&req.to_string());
-        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["ok"], true);
-        assert_eq!(v["encoding"], "base64");
     }
 }

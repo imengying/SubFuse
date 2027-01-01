@@ -1,16 +1,8 @@
 /**
  * 渲染产物表（D1）：变更驱动预生成 + 读路径直取。
- *
- * 为什么放 D1 而不是 KV：
- *   1. 项目红线只有 Workers + D1 + Static Assets + Cache API，没有 KV；
- *   2. 产物按 (profile_id, revision, variant) 唯一，随 revision 自然失效，不需要额外清理；
- *   3. 单行上限 2 MiB：超过 1 MiB 的产物不落库，回退到现场渲染。
- *
- * 注意：产物里含凭据（节点明文），落库前用 MASTER_KEY 加密，AAD 绑定三元组。
  */
 import type { Env } from './env'
 import { open, seal, type KeyRing } from './crypto'
-import type { SubscriptionUserinfo } from './subscription/headers'
 
 /** 超过这个大小的产物不落库（D1 单行 2 MiB 上限，留一半余量） */
 export const ARTIFACT_MAX_BYTES = 1024 * 1024
@@ -20,13 +12,7 @@ export interface ArtifactPayload {
   content: string
   filtered: { node_key: string; name: string; protocol: string; reason: string }[]
   warnings: string[]
-  userinfo: SubscriptionUserinfo | null
   node_count: number
-  /**
-   * 预生成时算好的 ETag（W/"<fnv>"）。
-   * 存进产物是为了省掉「每次请求对整份正文再做一次哈希」——
-   * 143KB 正文的 FNV 循环实测 1.4–3ms，是预生成路径上最大的一笔可省 CPU。
-   */
   etag?: string
 }
 
@@ -57,7 +43,6 @@ export async function readArtifact(
     const text = await open(ring, row.entry_enc, ctx(profileId, revision, variant))
     return JSON.parse(text) as ArtifactPayload
   } catch {
-    // 解密失败（MASTER_KEY 轮换 / 数据损坏）：当作未命中，让调用方现场重建
     return null
   }
 }

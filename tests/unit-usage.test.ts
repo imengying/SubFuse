@@ -16,10 +16,12 @@ describe('流量与到期汇总', () => {
     expect(summarizeUsage({ upload: null, download: null, total: null, expire: null })).toBeNull()
   })
 
-  test('已用 = upload + download，百分比按 total 算', () => {
+  test('已用 = upload + download，计算剩余流量与百分比', () => {
     const s = summarizeUsage({ upload: 1 * GiB, download: 3 * GiB, total: 10 * GiB })
     expect(s?.used).toBe(4 * GiB)
+    expect(s?.remaining).toBe(6 * GiB)
     expect(s?.percent).toBe(40)
+    expect(s?.text).toContain('剩余 6.00 GiB')
     expect(s?.text).toContain('已用 4.00 GiB / 10.00 GiB')
     expect(s?.text).toContain('40%')
     expect(s?.expireText).toBeNull()
@@ -62,5 +64,6 @@ describe('流量与到期汇总', () => {
   test('超流量时百分比封顶 100', () => {
     const s = summarizeUsage({ download: 20 * GiB, total: 10 * GiB })
     expect(s?.percent).toBe(100)
+    expect(s?.remaining).toBe(0)
   })
 })

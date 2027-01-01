@@ -127,7 +127,7 @@ describe('订阅断链修复', () => {
     const list = await json(await call('/api/profiles'))
     profileToken = String((list.profiles as { id: number; token: string }[]).find((p) => p.id === profileId)?.token ?? '')
 
-    const sub = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
+    const sub = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
     expect(sub.status).toBe(200)
     const text = await sub.text()
     expect(text).toContain('香港 01')
@@ -145,13 +145,13 @@ describe('订阅断链修复', () => {
     expect(body.node_count).toBe(0)
     const list = await json(await call('/api/profiles'))
     const token = String((list.profiles as { id: number; token: string }[]).find((p) => p.id === body.id)?.token ?? '')
-    const sub = await call(`/sub/${token}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
+    const sub = await call(`/${token}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
     expect(sub.status).toBe(404)
     await sub.arrayBuffer()
   }, 120_000)
 
   test('节点改名 display_name 立即进入输出（并推进 revision）', async () => {
-    const before = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
+    const before = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
     const beforeText = await before.text()
     expect(beforeText).toContain('香港 01')
 
@@ -163,7 +163,7 @@ describe('订阅断链修复', () => {
     const renamedBody = await json(renamed)
     expect(renamedBody.affected_profile_ids).toContain(profileId)
 
-    const after = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
+    const after = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
     const afterText = await after.text()
     expect(after.headers.get('x-subfuse-artifact')).toBe('HIT')
     expect(afterText).toContain('🇭🇰 香港改名')
@@ -192,7 +192,7 @@ describe('订阅断链修复', () => {
       method: 'POST',
       body: JSON.stringify({ node_key: hkKey, display_name: '改名层级' }),
     })
-    let text = await (await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
+    let text = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
     expect(text).toContain('改名层级')
 
     // 2) 模板压过 display_name
@@ -200,7 +200,7 @@ describe('订阅断链修复', () => {
       method: 'PUT',
       body: JSON.stringify({ name_template: '{name}#{index}' }),
     })
-    text = await (await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
+    text = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
     // {name} 取自 ir.name（已被 display_name 覆盖），index 取决于节点池排序（按名字排第 3）
     expect(text).toMatch(/改名层级#\d+/)
 
@@ -215,7 +215,7 @@ describe('订阅断链修复', () => {
         })),
       }),
     })
-    text = await (await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
+    text = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
     expect(text).toContain('强制覆盖')
 
     // 复原
@@ -240,7 +240,7 @@ describe('订阅断链修复', () => {
     expect(disabled.status).toBe(200)
     await disabled.arrayBuffer()
 
-    const sub = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
+    const sub = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
     const text = await sub.text()
     expect(sub.status).toBe(200)
     expect(text).toContain('香港 01')
@@ -261,7 +261,7 @@ describe('订阅断链修复', () => {
       method: 'PUT',
       body: JSON.stringify({ selections: nodeKeys.map((key, index) => ({ node_key: key, position: index })) }),
     })
-    const restored = await (await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
+    const restored = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
     expect(restored).toContain('日本 02')
   }, 120_000)
 

@@ -1,15 +1,8 @@
 /**
- * WASM 内核胶水层
- * ============================================================================
- * 必须走 `--target web` 产物 + 静态 `.wasm` 导入 + 顶层 `initSync({ module })`：
- * 在 workerd 下，`.wasm` 模块导入值是 `WebAssembly.Module`，不是带导出的实例对象，
- * bundler 目标的胶水会报 `wasm.__wbindgen_start is not a function`。
- *
- * 导出均为「整批 JSON 一进一出」，禁止逐节点调用（`edit_node` 是编辑单个节点时的例外，
- * 只在管理 API 里调用一次）。
+ * WASM 内核胶水层（`--target web` + 静态 `.wasm` 导入 + 顶层 `initSync({ module })`）。
  */
 import wasmModule from './pkg/subfuse_bg.wasm'
-import { initSync, parse_sources, plan_profile, render_profile, age_encrypt, edit_node } from './pkg/subfuse.js'
+import { initSync, parse_sources, plan_profile, render_profile, edit_node } from './pkg/subfuse.js'
 
 let initialized = false
 
@@ -53,13 +46,6 @@ export interface RenderResponse {
   warnings: string[]
 }
 
-export interface AgeResponse {
-  ok: boolean
-  error?: WasmError
-  ciphertext?: string
-  encoding?: string
-}
-
 function call<T>(fn: (req: string) => string, payload: unknown): T {
   ensureInit()
   const raw = fn(JSON.stringify(payload))
@@ -78,14 +64,9 @@ export function wasmRenderProfile(payload: unknown): RenderResponse {
   return call(render_profile, payload)
 }
 
-export function wasmAgeEncrypt(payload: unknown): AgeResponse {
-  return call(age_encrypt, payload)
-}
-
 export interface EditNodeResponse {
   ok: boolean
   error?: WasmError
-  /** 合并补丁后的完整节点 IR（含重算身份前的规范化字段） */
   ir?: Record<string, unknown>
   identity?: {
     node_key: string
@@ -103,10 +84,6 @@ export interface EditNodeResponse {
   status_changed?: boolean
 }
 
-/**
- * 节点编辑：补丁合并 + 校验 + 身份重算，规则全在 Rust（`src/edit.rs`）。
- * TS 侧只负责解密现有 IR、把结果写回库。
- */
 export function wasmEditNode(payload: {
   source_id: number
   ir: unknown

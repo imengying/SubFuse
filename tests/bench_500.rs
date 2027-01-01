@@ -59,7 +59,6 @@ fn bench_500_parse_and_render() {
                 mode: "full".into(),
                 target: "mihomo".into(),
                 name_template: None,
-                userinfo_strategy: "passthrough".into(),
             },
             nodes,
             selections,

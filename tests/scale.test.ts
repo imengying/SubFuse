@@ -158,8 +158,8 @@ describe('规模化与预生成产物', () => {
     expect(Number(row?.bytes ?? 0)).toBeGreaterThan(100_000)
   }, 120_000)
 
-  test('/sub 命中预生成产物，与现场渲染内容一致', async () => {
-    const res = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+  test('/<token> 命中预生成产物，与现场渲染内容一致', async () => {
+    const res = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
     expect(res.status).toBe(200)
     const body = await res.text()
     expect(res.headers.get('x-subfuse-artifact')).toBe('HIT')
@@ -170,7 +170,7 @@ describe('规模化与预生成产物', () => {
     expect(body).toContain('节点 499')
 
     // 非默认变体没有预生成产物 → MISS，但内容必须仍然是合法的 sing-box 配置
-    const sb = await call(`/sub/${profileToken}?target=singbox`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    const sb = await call(`/${profileToken}?target=singbox`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
     expect(sb.status).toBe(200)
     expect(sb.headers.get('x-subfuse-artifact')).toBe('MISS')
     const sbBody = await sb.text()
@@ -192,7 +192,7 @@ describe('规模化与预生成产物', () => {
     await updated.arrayBuffer()
 
     // 预生成产物必须重建（否则 /sub 会一直返回改名前的正文）
-    const res = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    const res = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
     expect(res.headers.get('x-subfuse-artifact')).toBe('HIT')
     const body = await res.text()
     expect(body).toContain('节点 0-1')
@@ -233,7 +233,7 @@ describe('规模化与预生成产物', () => {
     // 只保留当前 revision 的产物（pruneArtifacts），且新产物含策略组
     expect((artifacts.results ?? []).length).toBe(1)
 
-    const res = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    const res = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
     const body = await res.text()
     expect(res.headers.get('x-subfuse-artifact')).toBe('HIT')
     expect(body).toContain('proxy-groups')
@@ -255,60 +255,11 @@ describe('规模化与预生成产物', () => {
     expect(payload.stats.nodes).toBe(500)
   }, 120_000)
 
-  test('/s 短码：签发、输出同一份配置、轮换、吊销', async () => {
-    // 未签发时列表里是 null
-    const before = await json(await call('/api/profiles'))
-    const beforeProfile = (before.profiles as Record<string, any>[]).find((p) => p.id === profileId)
-    expect(beforeProfile?.short_code).toBeNull()
-
-    const created = await call(`/api/profiles/${profileId}/short-link`, { method: 'POST' })
-    expect(created.status).toBe(200)
-    const first = await json<{ code: string; short_link: string }>(created)
-    expect(first.code).toMatch(/^[A-Za-z0-9_-]{16}$/)
-    expect(first.short_link).toBe(`${BASE}/s/${first.code}`)
-
-    // 幂等：再调一次返回同一个码
-    const again = await json<{ code: string }>(await call(`/api/profiles/${profileId}/short-link`, { method: 'POST' }))
-    expect(again.code).toBe(first.code)
-
-    // 短码与 token 输出同一份内容
-    const shortRes = await call(`/s/${first.code}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
-    expect(shortRes.status).toBe(200)
-    const shortBody = await shortRes.text()
-    const tokenRes = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
-    const tokenBody = await tokenRes.text()
-    expect(shortBody).toBe(tokenBody)
-    expect(shortRes.headers.get('x-subfuse-artifact')).toBe('HIT')
-
-    // 轮换：旧码立即失效，新码可用
-    const rotated = await json<{ code: string; short_link: string }>(
-      await call(`/api/profiles/${profileId}/short-link/rotate`, { method: 'POST' }),
-    )
-    expect(rotated.code).not.toBe(first.code)
-    const oldRes = await call(`/s/${first.code}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
-    expect(oldRes.status).toBe(404)
-    await oldRes.arrayBuffer()
-    const newRes = await call(`/s/${rotated.code}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
-    expect(newRes.status).toBe(200)
-    await newRes.arrayBuffer()
-
-    // 吊销：新码也失效，但 /sub/<token> 不受影响
-    const revoke = await call(`/api/profiles/${profileId}/short-link`, { method: 'DELETE' })
-    expect(revoke.status).toBe(200)
-    await revoke.arrayBuffer()
-    const goneRes = await call(`/s/${rotated.code}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
-    expect(goneRes.status).toBe(404)
-    await goneRes.arrayBuffer()
-    const tokenStillOk = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
-    expect(tokenStillOk.status).toBe(200)
-    await tokenStillOk.arrayBuffer()
-  }, 120_000)
-
-  test('未知短码 404（并进负缓存）', async () => {
-    const res = await call('/s/not-a-real-code', { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+  test('未知根路径密钥 404（并进负缓存）', async () => {
+    const res = await call('/not-a-real-token-xyz', { headers: { 'user-agent': 'clash-verge/1.7.0' } })
     expect(res.status).toBe(404)
     await res.arrayBuffer()
-    const second = await call('/s/not-a-real-code', { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    const second = await call('/not-a-real-token-xyz', { headers: { 'user-agent': 'clash-verge/1.7.0' } })
     expect(second.status).toBe(404)
     await second.arrayBuffer()
   })

@@ -109,14 +109,6 @@ CREATE TABLE profiles (
   default_target    TEXT    NOT NULL DEFAULT 'mihomo'
     CHECK (default_target IN ('mihomo', 'singbox', 'uri', 'surge', 'loon')),
   name_template     TEXT,
-  encrypt_mode      TEXT    NOT NULL DEFAULT 'none'
-    CHECK (encrypt_mode IN ('none', 'age_x25519', 'age_passphrase')),
-  encrypt_only      INTEGER NOT NULL DEFAULT 0 CHECK (encrypt_only IN (0, 1)),
-  age_recipient     TEXT,                          -- 公钥不是秘密
-  passphrase_enc    TEXT,                          -- 加密保存的 age 口令
-  access_key_hash   TEXT,                          -- 可选访问口令 sha256
-  userinfo_strategy TEXT    NOT NULL DEFAULT 'passthrough'
-    CHECK (userinfo_strategy IN ('none', 'aggregate', 'passthrough')),
   revision          INTEGER NOT NULL DEFAULT 1,
   sort_order        INTEGER NOT NULL DEFAULT 0,
   created_at        INTEGER NOT NULL,
@@ -211,7 +203,7 @@ CREATE TABLE rendered_artifacts (
   profile_id INTEGER NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
   revision   INTEGER NOT NULL,
   variant    TEXT    NOT NULL,          -- "<target>:<mode>"
-  entry_enc  TEXT    NOT NULL,          -- 加密 JSON：{content_type, content, filtered, warnings, userinfo, etag}
+  entry_enc  TEXT    NOT NULL,          -- 加密 JSON：{content_type, content, filtered, warnings, etag}
   bytes      INTEGER NOT NULL DEFAULT 0,
   node_count INTEGER NOT NULL DEFAULT 0,
   build_ms   REAL    NOT NULL DEFAULT 0,
@@ -220,11 +212,3 @@ CREATE TABLE rendered_artifacts (
 );
 CREATE INDEX idx_rendered_artifacts_profile ON rendered_artifacts (profile_id);
 
--- ---------------------------------------------------------------------------
--- profile_short_codes：/s/:code 短码（可单独轮换/吊销，一个 profile 最多一个有效短码）
-CREATE TABLE profile_short_codes (
-  code       TEXT    PRIMARY KEY,
-  profile_id INTEGER NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
-  created_at INTEGER NOT NULL
-);
-CREATE UNIQUE INDEX idx_short_code_profile ON profile_short_codes (profile_id);

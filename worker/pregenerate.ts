@@ -1,19 +1,11 @@
 /**
- * 变更驱动预生成：数据一变就把 Profile 的渲染产物算好落库。
- *
- * 触发点：
- *   1. 管理端改动（节点绑定、策略组、订阅设置、改名、清理）之后 —— 走 `pregenerateProfiles`
- *   2. Cron 刷新之后 —— 刷新会递增受影响 Profile 的 revision，顺带重建
- *
- * 只预生成「默认变体」（profile.default_target × template_mode），
- * 因为这是 UA 自适应命中的主路径；其余 target 覆盖仍走现场渲染。
+ * 变更驱动预生成：数据一变就把 Profile 的默认渲染产物算好落库。
  */
 import type { Env } from './env'
 import { parseMasterKeys, type KeyRing } from './crypto'
 import { getProfile, listProfiles, type ProfileRow } from './db'
 import { buildRender, variantKey } from './subscription/build'
 import { writeArtifact, pruneArtifacts } from './artifact'
-import type { SubscriptionUserinfo } from './subscription/headers'
 
 export interface PregenerateResult {
   profile_id: number
@@ -41,7 +33,6 @@ export async function pregenerateProfile(
 
   const variant = defaultVariant(row)
   const started = Date.now()
-  // 渲染链路不需要明文 token，这里不解密（省一次 AES-256-GCM 解密）
   const bundle = {
     id: row.id,
     name: row.name,
@@ -50,12 +41,6 @@ export async function pregenerateProfile(
     template_mode: row.template_mode,
     default_target: row.default_target,
     name_template: row.name_template,
-    encrypt_mode: row.encrypt_mode,
-    encrypt_only: row.encrypt_only === 1,
-    age_recipient: row.age_recipient,
-    has_passphrase: Boolean(row.passphrase_enc),
-    has_access_key: Boolean(row.access_key_hash),
-    userinfo_strategy: row.userinfo_strategy,
     revision: row.revision,
     sort_order: row.sort_order,
     created_at: row.created_at,
@@ -65,7 +50,6 @@ export async function pregenerateProfile(
   const built = await buildRender(env, ring, bundle, row.default_target, row.template_mode)
   const ms = Date.now() - started
   if (!built.ok) {
-    // 空订阅：删掉旧产物，让 /sub 走负缓存路径
     await pruneArtifacts(env, profileId, row.revision)
     return { profile_id: profileId, variant, revision: row.revision, stored: false, bytes: 0, ms, reason: 'empty' }
   }
@@ -81,13 +65,11 @@ export async function pregenerateProfile(
       content: built.content,
       filtered: built.filtered,
       warnings: built.warnings,
-      userinfo: built.userinfo as SubscriptionUserinfo | null,
       node_count: built.nodeCount,
       etag: built.etag,
     },
     ms,
   )
-  // 只保留当前 revision 的产物，防止表随 revision 增长
   await pruneArtifacts(env, profileId, row.revision)
   return {
     profile_id: profileId,
@@ -100,7 +82,6 @@ export async function pregenerateProfile(
   }
 }
 
-/** 预生成指定 Profile 列表（去重；失败不抛，返回明细） */
 export async function pregenerateProfiles(env: Env, profileIds: number[]): Promise<PregenerateResult[]> {
   const ring = parseMasterKeys(env.MASTER_KEY)
   if (ring.keys.length === 0) return []
@@ -117,7 +98,6 @@ export async function pregenerateProfiles(env: Env, profileIds: number[]): Promi
   return out
 }
 
-/** 预生成所有启用的 Profile（Cron 刷新后调用） */
 export async function pregenerateAll(env: Env): Promise<PregenerateResult[]> {
   const ring = parseMasterKeys(env.MASTER_KEY)
   if (ring.keys.length === 0) return []

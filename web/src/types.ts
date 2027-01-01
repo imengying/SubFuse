@@ -1,4 +1,4 @@
-/** 与 Worker API 返回结构对应的前端类型（按实际响应字段，不臆造）。 */
+/** 与 Worker API 返回结构对应的前端类型。 */
 
 export interface SourceRow {
   id: number
@@ -47,19 +47,10 @@ export interface ProfileBundle {
   template_mode: 'full' | 'nodes'
   default_target: string
   name_template: string | null
-  encrypt_mode: 'none' | 'age_x25519' | 'age_passphrase'
-  encrypt_only: boolean
-  age_recipient: string | null
-  has_passphrase: boolean
-  has_access_key: boolean
-  userinfo_strategy: 'none' | 'aggregate' | 'passthrough'
   revision: number
   sort_order: number
   created_at: number
   updated_at: number
-  /** 已签发短链时才有值 */
-  short_code: string | null
-  short_link: string | null
 }
 
 export interface ProfileNodeRow {

@@ -31,8 +31,8 @@ migrations_dir = "migrations"
 [assets]
 directory = "./web/dist"
 binding = "ASSETS"
-not_found_handling = "single-page-application"
-run_worker_first = ["/api/*", "/sub/*", "/import/*", "/s/*"]
+# 静态资源（/、/favicon.svg、/assets/*）直出边缘；其余未命中路径（/<随机密钥>）交给 Worker 处理
+run_worker_first = ["/api/*", "/import/*"]
 
 [[ratelimits]]
 name = "RATE_LIMITER"

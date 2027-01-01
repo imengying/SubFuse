@@ -59,7 +59,6 @@ mod tests {
                     mode: mode.into(),
                     target: target.into(),
                     name_template: None,
-                    userinfo_strategy: "passthrough".into(),
                 },
                 nodes: vec![NodeSource {
                     node_key: "k1".into(),

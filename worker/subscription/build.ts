@@ -1,9 +1,5 @@
 /**
- * Profile 渲染链路（`/sub` 与预生成器共用）
- * ============================================================================
- * 一条链路：查绑定节点 → 分块取节点 IR（并行解密）→ 策略组 → WASM 渲染 → userinfo。
- * 之所以抽出来：`/sub` 命中预生成产物时根本不走这里，但未命中/预览/预生成必须同源，
- * 否则「预览看到的」和「客户端拿到的」会分叉。
+ * Profile 渲染链路（订阅输出、预览与预生成器共用）。
  */
 import type { Env } from '../env'
 import { open, type KeyRing } from '../crypto'
@@ -15,7 +11,6 @@ import {
   type GroupRow,
   type ProfileBundle,
 } from '../db'
-import { aggregateUserinfo, type SubscriptionUserinfo } from './headers'
 import { wasmRenderProfile } from '../wasm/glue'
 import { chunked, placeholders } from '../sql'
 import { createHash } from '../hash'
@@ -26,9 +21,7 @@ export interface BuildResult {
   content: string
   filtered: { node_key: string; name: string; protocol: string; reason: string }[]
   warnings: string[]
-  userinfo: SubscriptionUserinfo | null
   nodeCount: number
-  /** 与 pregenerate 共用的确定性 ETag（W/"<fnv>"），避免每次请求重算 */
   etag: string
 }
 
@@ -71,7 +64,6 @@ export async function listGroupsWithBindings(env: Env, profileId: number): Promi
     .bind(profileId)
     .all<GroupRow>()
   const out: ResolvedGroup[] = []
-  // 组数通常很少，并行取成员与引用
   const details = await Promise.all(
     (results ?? []).map(async (g) => {
       const [members, refs] = await Promise.all([listGroupMembers(env, g.id), listGroupRefs(env, g.id)])
@@ -103,14 +95,6 @@ export interface LoadedNode {
   source_name: string
 }
 
-/**
- * 按 node_key 载入节点（`/sub` 与预览共用的唯一实现，避免两边输出分叉）。
- *
- *   - 分块查询：D1 单条语句最多 100 个绑定变量
- *   - 并行解密：逐条 await 会让 500 次 WebCrypto 调用完全串行
- *   - display_name 覆盖 ir.name：源内改名要能影响默认名、`{name}` 模板与地区过滤
- *     （profile 级 name_override / name_template 优先级更高，由 WASM 侧决定）
- */
 export async function loadNodesByKeys(
   env: Env,
   ring: KeyRing,
@@ -150,48 +134,7 @@ async function sourceNames(env: Env): Promise<Map<number, string>> {
   return new Map(sources.map((s) => [s.id, s.name]))
 }
 
-async function collectUserinfo(
-  env: Env,
-  bundle: ProfileBundle,
-  nodes: { source_id: number }[],
-): Promise<SubscriptionUserinfo | null> {
-  const sourceIds = [...new Set(nodes.map((n) => n.source_id))]
-  if (sourceIds.length === 0) return null
-  const rows: {
-    userinfo_upload: number | null
-    userinfo_download: number | null
-    userinfo_total: number | null
-    userinfo_expire: number | null
-  }[] = []
-  for (const part of chunked(sourceIds)) {
-    const { results } = await env.DB.prepare(
-      `SELECT userinfo_upload, userinfo_download, userinfo_total, userinfo_expire FROM sources WHERE id IN (${placeholders(part.length)})`,
-    )
-      .bind(...part)
-      .all<{
-        userinfo_upload: number | null
-        userinfo_download: number | null
-        userinfo_total: number | null
-        userinfo_expire: number | null
-      }>()
-    if (results) rows.push(...results)
-  }
-  const infos: SubscriptionUserinfo[] = []
-  for (const row of rows) {
-    if (row.userinfo_total === null && row.userinfo_upload === null && row.userinfo_expire === null) continue
-    infos.push({
-      upload: row.userinfo_upload ?? undefined,
-      download: row.userinfo_download ?? undefined,
-      total: row.userinfo_total ?? undefined,
-      expire: row.userinfo_expire ?? undefined,
-    })
-  }
-  if (infos.length === 0) return null
-  if (bundle.userinfo_strategy === 'aggregate') return aggregateUserinfo(infos)
-  return infos[0] ?? null
-}
-
-/** 执行一次完整渲染（含解密 500 行 + WASM 往返）。 */
+/** 执行一次完整渲染（含解密与 WASM 渲染）。 */
 export async function buildRender(
   env: Env,
   ring: KeyRing,
@@ -200,7 +143,6 @@ export async function buildRender(
   mode: string,
 ): Promise<BuildResult | BuildFail> {
   const allProfileNodes = await listProfileNodes(env, bundle.id)
-  // profile_nodes.enabled 是「这条绑定是否参与输出」的开关（按订阅单独停用某个节点）
   const profileNodes = allProfileNodes.filter((p) => p.enabled !== 0)
   if (profileNodes.length === 0) return { ok: false }
 
@@ -218,7 +160,6 @@ export async function buildRender(
         mode,
         target,
         name_template: bundle.name_template,
-        userinfo_strategy: bundle.userinfo_strategy,
       },
       nodes: nodeBundles.map((n) => ({
         node_key: n.node_key,
@@ -239,18 +180,12 @@ export async function buildRender(
   const rendered = wasmRenderProfile(wasmReq)
   if (!rendered.ok) return { ok: false }
 
-  let userinfo: SubscriptionUserinfo | null = null
-  if (bundle.userinfo_strategy !== 'none') {
-    userinfo = await collectUserinfo(env, bundle, nodeBundles)
-  }
-
   return {
     ok: true,
     contentType: rendered.content_type,
     content: rendered.content,
     filtered: rendered.filtered,
     warnings: rendered.warnings,
-    userinfo,
     nodeCount: nodeBundles.length,
     etag: `W/"${createHash(rendered.content)}"`,
   }

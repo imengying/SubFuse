@@ -250,8 +250,8 @@ describe('SubFuse Worker 集成链路', () => {
     await selectRes.arrayBuffer()
   })
 
-  test('/sub/:token 默认输出 mihomo YAML 与全套响应头', async () => {
-    const res = await call(`/sub/${profileToken}`, {
+  test('/<token> 默认输出 mihomo YAML 与全套响应头', async () => {
+    const res = await call(`/${profileToken}`, {
       headers: { 'user-agent': 'clash-verge/1.7.0' },
     })
     expect(res.status).toBe(200)
@@ -269,7 +269,7 @@ describe('SubFuse Worker 集成链路', () => {
     expect(body).toContain('全部节点')
 
     // 304：相同 ETag
-    const again = await call(`/sub/${profileToken}`, {
+    const again = await call(`/${profileToken}`, {
       headers: { 'user-agent': 'clash-verge/1.7.0', 'if-none-match': etag },
     })
     expect(again.status).toBe(304)
@@ -277,7 +277,7 @@ describe('SubFuse Worker 集成链路', () => {
   })
 
   test('?target=singbox 输出 sing-box 1.14+ 合法结构', async () => {
-    const res = await call(`/sub/${profileToken}?target=singbox`, {
+    const res = await call(`/${profileToken}?target=singbox`, {
       headers: { 'user-agent': 'clash-verge/1.7.0' },
     })
     expect(res.status).toBe(200)
@@ -290,7 +290,7 @@ describe('SubFuse Worker 集成链路', () => {
   })
 
   test('?mode=nodes 只输出节点', async () => {
-    const res = await call(`/sub/${profileToken}?target=mihomo&mode=nodes`, {
+    const res = await call(`/${profileToken}?target=mihomo&mode=nodes`, {
       headers: { 'user-agent': 'clash-verge/1.7.0' },
     })
     expect(res.status).toBe(200)
@@ -300,30 +300,30 @@ describe('SubFuse Worker 集成链路', () => {
   })
 
   test('UA 识别 shadowrocket 及 ?format=b64 → base64 订阅', async () => {
-    const res = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'Shadowrocket/2000' } })
+    const res = await call(`/${profileToken}`, { headers: { 'user-agent': 'Shadowrocket/2000' } })
     expect(res.status).toBe(200)
     const body = await res.text()
     const decoded = atob(body.trim())
     expect(decoded).toContain('vless://')
 
-    const b64 = await call(`/sub/${profileToken}?format=b64`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    const b64 = await call(`/${profileToken}?format=b64`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
     expect(b64.status).toBe(200)
     expect(atob((await b64.text()).trim())).toContain('vless://')
   })
 
   test('未知 token 返回 404', async () => {
-    const res = await call('/sub/this-token-does-not-exist')
+    const res = await call('/this-token-does-not-exist')
     expect(res.status).toBe(404)
     await res.arrayBuffer()
   })
 
   test('缓存命中标记（新缓存 key 需要 revision 推进）', async () => {
-    const first = await call(`/sub/${profileToken}?target=mihomo&mode=full`, {
+    const first = await call(`/${profileToken}?target=mihomo&mode=full`, {
       headers: { 'user-agent': 'clash-verge/1.7.0' },
     })
     expect(first.status).toBe(200)
     await first.arrayBuffer()
-    const second = await call(`/sub/${profileToken}?target=mihomo&mode=full`, {
+    const second = await call(`/${profileToken}?target=mihomo&mode=full`, {
       headers: { 'user-agent': 'clash-verge/1.7.0' },
     })
     expect(second.status).toBe(200)
@@ -331,106 +331,50 @@ describe('SubFuse Worker 集成链路', () => {
     await second.arrayBuffer()
   })
 
-  test('access_key 开启后错误或缺失返回 401，正确则 200', async () => {
-    const upd = await call(`/api/profiles/${profileId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ name: '我的订阅', access_key: 'k-123456' }),
-    })
-    expect(upd.status).toBe(200)
-    await upd.arrayBuffer()
+  test('根路径 / 与 /favicon.svg 仍走静态资源，不误判为订阅', async () => {
+    const home = await workerFetch('/')
+    expect(home.status).toBe(200)
+    expect(home.headers.get('content-type')).toContain('text/html')
+    await home.arrayBuffer()
 
-    const noKey = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
-    expect(noKey.status).toBe(401)
-    await noKey.arrayBuffer()
-
-    const wrong = await call(`/sub/${profileToken}?key=wrong`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
-    expect(wrong.status).toBe(401)
-    await wrong.arrayBuffer()
-
-    const right = await call(`/sub/${profileToken}?key=k-123456`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
-    expect(right.status).toBe(200)
-    await right.arrayBuffer()
-
-    // /import/:token 同样受 access_key 保护
-    const importNoKey = await call(`/import/${profileToken}?target=mihomo`, {
-      headers: { 'user-agent': 'Mozilla/5.0 (iPhone) Safari/604.1' },
-    })
-    expect(importNoKey.status).toBe(401)
-    await importNoKey.arrayBuffer()
-
-    const importOk = await call(`/import/${profileToken}?target=mihomo&key=k-123456`, {
-      headers: { 'user-agent': 'Mozilla/5.0 (iPhone) Safari/604.1' },
-    })
-    expect(importOk.status).toBe(200)
-    await importOk.arrayBuffer()
+    const fav = await workerFetch('/favicon.svg')
+    expect(fav.status).toBe(200)
+    expect(fav.headers.get('content-type')).toContain('image/svg+xml')
+    await fav.arrayBuffer()
   })
 
-  test('encrypt_only 拒绝明文并允许 age 输出', async () => {
-    // 生成 age 公钥需要 x25519；这里使用 Wasm age_encrypt 的校验：没有公钥/口令会 503
-    const upd = await call(`/api/profiles/${profileId}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        name: '我的订阅',
-        access_key: '',
-        encrypt_mode: 'age_passphrase',
-        encrypt_only: true,
-        passphrase: 'secret-passphrase',
-      }),
-    })
-    expect(upd.status).toBe(200)
-    await upd.arrayBuffer()
+  test('重置密钥后旧链接 404，新链接 200', async () => {
+    const oldToken = profileToken
+    const res = await call(`/api/profiles/${profileId}/reset-token`, { method: 'POST' })
+    expect(res.status).toBe(200)
+    const body = await json(res)
+    expect(typeof body.token).toBe('string')
+    expect(body.token).not.toBe(oldToken)
+    profileToken = body.token
 
-    const plain = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
-    expect(plain.status).toBe(403)
-    await plain.arrayBuffer()
+    const oldRes = await call(`/${oldToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    expect(oldRes.status).toBe(404)
+    await oldRes.arrayBuffer()
 
-    const armored = await call(`/sub/${profileToken}?format=age-armor`, {
-      headers: { 'user-agent': 'clash-verge/1.7.0' },
-    })
-    expect(armored.status).toBe(200)
-    const body = await armored.text()
-    expect(body).toContain('-----BEGIN AGE ENCRYPTED FILE-----')
-    expect(body).toContain('-----END AGE ENCRYPTED FILE-----')
-    expect(armored.headers.get('cache-control')).toBe('no-store')
-
-    const binary = await call(`/sub/${profileToken}?format=age`, {
-      headers: { 'user-agent': 'clash-verge/1.7.0' },
-    })
-    expect(binary.status).toBe(200)
-    expect(binary.headers.get('content-type')).toBe('application/octet-stream')
-    const bytes = new Uint8Array(await binary.arrayBuffer())
-    // age 二进制文件以 "age-encryption.org/v1" 开头
-    expect(new TextDecoder().decode(bytes.slice(0, 21))).toBe('age-encryption.org/v1')
+    const newRes = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    expect(newRes.status).toBe(200)
+    await newRes.arrayBuffer()
   })
 
-  test('/import/:token 浏览器落地页与深链 302', async () => {
-    // encrypt_only 开启时落地页/深链也必须 403
-    const blocked = await call(`/import/${profileToken}?target=mihomo&key=k-123456`, {
-      headers: { 'user-agent': 'Mozilla/5.0 (iPhone) Safari/604.1' },
-    })
-    expect(blocked.status).toBe(403)
-    await blocked.arrayBuffer()
-
-    // 关掉 encrypt_only 后再验证落地页
-    const off = await call(`/api/profiles/${profileId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ name: '我的订阅', encrypt_mode: 'none', encrypt_only: false }),
-    })
-    expect(off.status).toBe(200)
-    await off.arrayBuffer()
-
+  test('/import/:token 浏览器落地页与深链 302（指向根路径 /<token>）', async () => {
     const browser = await call(
-      `/import/${profileToken}?target=mihomo&key=k-123456`,
+      `/import/${profileToken}?target=mihomo`,
       { headers: { 'user-agent': 'Mozilla/5.0 (iPhone) Safari/604.1' } },
     )
     expect(browser.status).toBe(200)
     expect(browser.headers.get('content-type')).toContain('text/html')
     const html = await browser.text()
     expect(html).toContain('mihomo://install-config?url=')
-    expect(html).toContain(`/sub/${profileToken}`)
+    expect(html).toContain(`/${profileToken}`)
+    expect(html).not.toContain(`/sub/${profileToken}`)
     expect(html).toContain('noindex')
 
-    const app = await call(`/import/${profileToken}?target=clash&key=k-123456`, {
+    const app = await call(`/import/${profileToken}?target=clash`, {
       headers: { 'user-agent': 'clash-verge/1.7.0' },
       redirect: 'manual',
     })
@@ -446,17 +390,17 @@ describe('SubFuse Worker 集成链路', () => {
   test('停用订阅返回 403', async () => {
     const upd = await call(`/api/profiles/${profileId}`, {
       method: 'PUT',
-      body: JSON.stringify({ name: '我的订阅', enabled: false, encrypt_mode: 'none', encrypt_only: false }),
+      body: JSON.stringify({ name: '我的订阅', enabled: false }),
     })
     expect(upd.status).toBe(200)
     await upd.arrayBuffer()
-    const res = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    const res = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
     expect(res.status).toBe(403)
     await res.arrayBuffer()
 
     const back = await call(`/api/profiles/${profileId}`, {
       method: 'PUT',
-      body: JSON.stringify({ name: '我的订阅', enabled: true, encrypt_mode: 'none', encrypt_only: false }),
+      body: JSON.stringify({ name: '我的订阅', enabled: true }),
     })
     expect(back.status).toBe(200)
     await back.arrayBuffer()
@@ -509,7 +453,7 @@ describe('SubFuse Worker 集成链路', () => {
     const nodes = await json(await call(`/api/nodes?sourceId=${sourceId}`))
     expect(nodes.nodes.length).toBe(0)
 
-    const sub = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    const sub = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
     expect(sub.status).toBe(404)
     await sub.arrayBuffer()
   })
@@ -603,7 +547,7 @@ describe('SubFuse Worker 集成链路', () => {
     const inhBody = await json(inheritedRefresh)
     expect(inhBody.stats.updated).toBe(1)
     expect(inhBody.stats.staled).toBe(0)
-    const subAfterInherit = await (await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })).text()
+    const subAfterInherit = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })).text()
     expect(subAfterInherit).toContain('port: 8443')
 
     // 清理：删除远端源
@@ -641,10 +585,10 @@ describe('SubFuse Worker 集成链路', () => {
   })
 
   test('未知 token 的 404 会进入负缓存（第二次仍 404）', async () => {
-    const first = await call('/sub/negative-cache-probe-token')
+    const first = await call('/negative-cache-probe-token')
     expect(first.status).toBe(404)
     await first.arrayBuffer()
-    const second = await call('/sub/negative-cache-probe-token')
+    const second = await call('/negative-cache-probe-token')
     expect(second.status).toBe(404)
     await second.arrayBuffer()
   })

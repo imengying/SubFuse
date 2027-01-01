@@ -1,48 +1,65 @@
 /**
- * SubFuse Worker 入口
+ * SubFuse Cloudflare Worker 入口
  * ============================================================================
  * 路由：
- *   /api/*      → 管理 REST API（鉴权内置）
- *   /sub/:token → 订阅输出（UA 自适应 + ?target=/mode=/format=）
- *   /import/:token → 浏览器导入落地页 / 非浏览器 302 深链（?target=）
- *   /s/:code    → 短码入口（与 /sub/:token 等价输出，可单独轮换/吊销）
- *   其余        → ASSETS（静态资源，SPA 回退）
+ *   /api/*        → 管理 REST API（登录、源管理、节点池、订阅、策略组、预览）
+ *   /import/:tok  → 客户端一键导入落地页 / 深链重定向
+ *   /<随机密钥>   → 订阅输出（UA 自适应 + ?target=/mode=/format=b64）
+ *   其余静态资源  → Static Assets（前端 SPA 与 favicon）
+ *
+ * 定时触发：
+ *   scheduled     → 按间隔刷新到期远端源并重建受影响 Profile 的预生成产物
  */
 import type { Env } from './env'
 import { handleApi } from './api'
-import { handleShortCode, handleSubscription, type SubParams } from './subscription/sub'
-import { buildImportLandingPage } from './subscription/import-landing'
-import { buildImportDeepLink, importTargetLabel, parseImportTarget, sanitizeName, targetToSubTarget } from './subscription/import-targets'
-import { isBrowserUa } from './subscription/ua'
-import { parseMasterKeys, sha256Hex, timingSafeEqual } from './crypto'
-import { getProfileByToken, resolveAppName } from './db'
-import { clientIp, withSecurityHeaders } from './http'
-import { shortHash } from './cache'
-import { SUB_CREDENTIAL_POLICY, SUB_IP_POLICY, consumeRateLimit } from './rate-limit'
+import { handleSubscription, type SubParams } from './subscription/sub'
 import { runScheduledRefresh } from './cron'
+import { withSecurityHeaders, clientIp } from './http'
+import { parseMasterKeys } from './crypto'
+import { getProfileByToken, resolveAppName } from './db'
+import { SUB_CREDENTIAL_POLICY, SUB_IP_POLICY, consumeRateLimit } from './rate-limit'
+import { shortHash } from './cache'
+import { isBrowserUa } from './subscription/ua'
+import {
+  buildImportDeepLink,
+  importTargetLabel,
+  parseImportTarget,
+  sanitizeName,
+  targetToSubTarget,
+} from './subscription/import-targets'
+import { buildImportLandingPage } from './subscription/import-landing'
+
+/** 根路径单段订阅密钥判定（排除 /、/assets/*、带扩展名的静态文件与多段路径） */
+function extractRootToken(pathname: string): string | null {
+  if (pathname === '/' || pathname.startsWith('/assets/')) return null
+  const trimmed = pathname.slice(1)
+  if (!trimmed || trimmed.includes('/') || trimmed.includes('.')) return null
+  try {
+    return decodeURIComponent(trimmed)
+  } catch {
+    return null
+  }
+}
 
 export default {
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(
-      runScheduledRefresh(env).then(() => undefined).catch(() => undefined),
-    )
+    ctx.waitUntil(runScheduledRefresh(env).then(() => undefined).catch(() => undefined))
   },
 
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url)
-    const waitUntil = ctx ? (promise: Promise<unknown>) => ctx.waitUntil(promise) : undefined
+    const waitUntil = ctx?.waitUntil ? (p: Promise<unknown>) => ctx.waitUntil(p) : undefined
     try {
       if (url.pathname.startsWith('/api/')) {
-        return await handleApi(request, env, url)
-      }
-      if (url.pathname.startsWith('/sub/')) {
-        return await routeSub(request, env, url, '/sub/', waitUntil)
-      }
-      if (url.pathname.startsWith('/s/')) {
-        return await routeSub(request, env, url, '/s/', waitUntil)
+        const res = await handleApi(request, env, url)
+        return new Response(res.body, { status: res.status, headers: withSecurityHeaders(res.headers) })
       }
       if (url.pathname.startsWith('/import/')) {
         return await routeImport(request, env, url)
+      }
+      const rootToken = extractRootToken(url.pathname)
+      if (rootToken && (request.method === 'GET' || request.method === 'HEAD')) {
+        return await routeSub(request, env, url, rootToken, waitUntil)
       }
       return env.ASSETS.fetch(request)
     } catch (err) {
@@ -59,24 +76,17 @@ async function routeSub(
   request: Request,
   env: Env,
   url: URL,
-  prefix: '/sub/' | '/s/',
+  token: string,
   waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<Response> {
-  const credential = decodeURIComponent(url.pathname.slice(prefix.length).split('/')[0] ?? '')
-  if (!credential) return new Response('订阅不存在', { status: 404, headers: { 'x-robots-tag': 'noindex' } })
   const q = url.searchParams
   const params: SubParams = {
     target: q.get('target'),
     mode: q.get('mode'),
     format: q.get('format'),
-    key: q.get('key'),
     ua: request.headers.get('user-agent'),
   }
-  // /s/:code 短码与 /sub/:token 等价输出，仅凭据来源不同
-  const response =
-    prefix === '/s/'
-      ? await handleShortCode(request, env, credential, params, { waitUntil })
-      : await handleSubscription(request, env, credential, params, { waitUntil })
+  const response = await handleSubscription(request, env, token, params, { waitUntil })
   return new Response(response.body, { status: response.status, headers: withSecurityHeaders(response.headers) })
 }
 
@@ -111,23 +121,12 @@ async function routeImport(request: Request, env: Env, url: URL): Promise<Respon
     })
   }
 
-  if (row.access_key_hash) {
-    const provided = url.searchParams.get('key') ?? ''
-    if (!provided || !(await timingSafeEqual(await sha256Hex(provided), row.access_key_hash))) {
-      return new Response('缺少或错误的访问口令', { status: 401, headers: { 'x-robots-tag': 'noindex' } })
-    }
-  }
-
-  if (bundle.encrypt_only) {
-    return new Response('仅允许加密订阅', { status: 403, headers: { 'x-robots-tag': 'noindex' } })
-  }
-
-  // 深链/落地页里的订阅地址必须指向 /sub/（不是当前 /import/），并带本客户端对应的输出目标
+  // 深链/落地页里的订阅地址直接指向根路径 /<token>，并带对应目标格式
   const plain = new URL(url.toString())
   if (plain.hostname !== 'localhost' && plain.hostname !== '127.0.0.1') {
     plain.protocol = 'https:'
   }
-  plain.pathname = `/sub/${encodeURIComponent(token)}`
+  plain.pathname = `/${encodeURIComponent(token)}`
   plain.searchParams.delete('target')
   plain.searchParams.set('target', targetToSubTarget(targetId))
   const link = plain.toString()

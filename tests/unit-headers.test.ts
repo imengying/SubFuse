@@ -78,7 +78,7 @@ describe('import targets', () => {
   })
 
   test('shadowrocket deep link uses standard base64', () => {
-    const link = buildImportDeepLink('shadowrocket', { url: 'https://example.com/sub/x', name: '名字' })
+    const link = buildImportDeepLink('shadowrocket', { url: 'https://example.com/x', name: '名字' })
     expect(link).toContain('shadowrocket://add/sub://')
     expect(link).toContain('?remark=')
     const b64 = link.slice('shadowrocket://add/sub://'.length, link.indexOf('?remark='))
@@ -87,7 +87,7 @@ describe('import targets', () => {
   })
 
   test('v2rayng deep link forces format=b64', () => {
-    const link = buildImportDeepLink('v2rayng', { url: 'https://example.com/sub/x', name: 'n' })
+    const link = buildImportDeepLink('v2rayng', { url: 'https://example.com/x', name: 'n' })
     expect(decodeURIComponent(link)).toContain('format=b64')
   })
 
@@ -105,7 +105,7 @@ describe('import targets', () => {
   test('landing page escapes html and includes deep link', () => {
     const html = buildImportLandingPage({
       appName: 'SubFuse',
-      link: 'https://example.com/sub/t?target=mihomo&a=1',
+      link: 'https://example.com/t?target=mihomo&a=1',
       name: '<script>alert(1)</script>',
       target: 'mihomo',
     })

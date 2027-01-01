@@ -1,12 +1,12 @@
 /**
- * 订阅分享弹窗：SubBoost 风格居中二维码台面 + 订阅链接框 + 琥珀安全提示 + 底部操作栏。
+ * 订阅分享弹窗：居中二维码台面 + 订阅链接框 + 琥珀安全提示 + 底部操作栏。
  */
 import { el, ICONS } from '../ui/dom'
 import { button, note, openDialog } from '../ui/components'
 import { copyText } from '../ui/clipboard'
 import { toast } from '../ui/toast'
 import { qrDataUrl, qrSvgElement } from '../ui/qr-dom'
-import { shortSubscriptionUrl, subscriptionUrl } from './subscriptions-url'
+import { subscriptionUrl } from './subscriptions-url'
 import type { ProfileBundle } from '../types'
 
 const TARGETS = [
@@ -33,10 +33,7 @@ export function openShareDialog(profile: ProfileBundle): void {
     renderLink()
   })
 
-  const currentLink = (): string =>
-    profile.short_code && !target
-      ? shortSubscriptionUrl(profile.short_code)
-      : subscriptionUrl(profile.token, target || undefined)
+  const currentLink = (): string => subscriptionUrl(profile.token, target || undefined)
 
   function renderLink(): void {
     const link = currentLink()
@@ -72,7 +69,9 @@ export function openShareDialog(profile: ProfileBundle): void {
     button({
       label: '打开链接',
       iconPath: ICONS.external,
-      onClick: () => { window.open(currentLink(), '_blank', 'noopener,noreferrer') },
+      onClick: () => {
+        window.open(currentLink(), '_blank', 'noopener,noreferrer')
+      },
     }),
     button({
       label: '复制链接',
@@ -95,11 +94,8 @@ export function openShareDialog(profile: ProfileBundle): void {
       el('span', { class: 'label-text', text: '订阅链接' }),
       el('div', { class: 'qr-target' }, targetSelect),
       linkPanel,
-      profile.short_code
-        ? el('span', { class: 'muted-45 text-2xs break-all', text: `原始链接：${subscriptionUrl(profile.token)}` })
-        : null,
     ),
-    note('链接等同于访问凭据，拿到即可拉取订阅，请只分享给本人设备。', 'warning'),
+    note('链接等同于访问凭据，拿到即可拉取订阅，请只分享给本人设备；泄露后可随时重置密钥。', 'warning'),
     actionRow,
   )
 

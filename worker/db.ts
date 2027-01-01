@@ -38,12 +38,6 @@ export interface ProfileRow {
   template_mode: 'full' | 'nodes'
   default_target: string
   name_template: string | null
-  encrypt_mode: string
-  encrypt_only: number
-  age_recipient: string | null
-  passphrase_enc: string | null
-  access_key_hash: string | null
-  userinfo_strategy: string
   revision: number
   sort_order: number
   created_at: number
@@ -108,7 +102,6 @@ export interface NodeBundle {
 
 const sourceCtx = (id: number | string) => ({ table: 'sources', column: 'url_enc', key: String(id) })
 const tokenCtx = (id: number | string) => ({ table: 'profiles', column: 'token_enc', key: String(id) })
-const passphraseCtx = (id: number | string) => ({ table: 'profiles', column: 'passphrase_enc', key: String(id) })
 const irCtx = (key: string) => ({ table: 'nodes', column: 'ir_enc', key })
 const credCtx = (key: string) => ({ table: 'nodes', column: 'cred_enc', key })
 
@@ -912,12 +905,6 @@ export interface ProfileInput {
   template_mode?: 'full' | 'nodes'
   default_target?: string
   name_template?: string | null
-  encrypt_mode?: string
-  encrypt_only?: boolean
-  age_recipient?: string | null
-  passphrase?: string | null
-  access_key?: string | null
-  userinfo_strategy?: string
   sort_order?: number
 }
 
@@ -929,12 +916,6 @@ export interface ProfileBundle {
   template_mode: string
   default_target: string
   name_template: string | null
-  encrypt_mode: string
-  encrypt_only: boolean
-  age_recipient: string | null
-  has_passphrase: boolean
-  has_access_key: boolean
-  userinfo_strategy: string
   revision: number
   sort_order: number
   created_at: number
@@ -956,12 +937,6 @@ async function decryptProfile(ring: KeyRing, row: ProfileRow): Promise<ProfileBu
     template_mode: row.template_mode,
     default_target: row.default_target,
     name_template: row.name_template,
-    encrypt_mode: row.encrypt_mode,
-    encrypt_only: row.encrypt_only === 1,
-    age_recipient: row.age_recipient,
-    has_passphrase: Boolean(row.passphrase_enc),
-    has_access_key: Boolean(row.access_key_hash),
-    userinfo_strategy: row.userinfo_strategy,
     revision: row.revision,
     sort_order: row.sort_order,
     created_at: row.created_at,
@@ -986,8 +961,8 @@ export async function createProfile(env: Env, ring: KeyRing, input: ProfileInput
   const hash = await sha256Hex(token)
   const res = await env.DB.prepare(
     `INSERT INTO profiles (name, token_hash, token_enc, enabled, template_mode, default_target, name_template,
-       encrypt_mode, encrypt_only, age_recipient, passphrase_enc, access_key_hash, userinfo_strategy, revision, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+       revision, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
   )
     .bind(
       input.name.trim(),
@@ -997,67 +972,38 @@ export async function createProfile(env: Env, ring: KeyRing, input: ProfileInput
       input.template_mode ?? 'full',
       input.default_target ?? 'mihomo',
       input.name_template ?? null,
-      input.encrypt_mode ?? 'none',
-      input.encrypt_only ? 1 : 0,
-      input.age_recipient ?? null,
-      null,
-      input.access_key ? await sha256Hex(input.access_key) : null,
-      input.userinfo_strategy ?? 'passthrough',
       input.sort_order ?? 0,
       now,
       now,
     )
     .run()
   const id = Number(res.meta?.last_row_id ?? 0)
-  // AAD 绑定主键，重新加密 token 与口令
+  // AAD 绑定主键，重新加密 token
   const tokenEnc = await seal(ring, token, tokenCtx(id))
-  let passEnc: string | null = null
-  if (input.passphrase) passEnc = await seal(ring, input.passphrase, passphraseCtx(id))
-  await env.DB.prepare('UPDATE profiles SET token_enc = ?, passphrase_enc = ? WHERE id = ?')
-    .bind(tokenEnc, passEnc, id)
+  await env.DB.prepare('UPDATE profiles SET token_enc = ? WHERE id = ?')
+    .bind(tokenEnc, id)
     .run()
   return id
 }
 
-export async function updateProfile(env: Env, ring: KeyRing, id: number, input: ProfileInput): Promise<void> {
+export async function updateProfile(env: Env, _ring: KeyRing, id: number, input: ProfileInput): Promise<void> {
   const now = Date.now()
-  const sets: string[] = [
-    'name = ?',
-    'enabled = ?',
-    'template_mode = ?',
-    'default_target = ?',
-    'name_template = ?',
-    'encrypt_mode = ?',
-    'encrypt_only = ?',
-    'age_recipient = ?',
-    'userinfo_strategy = ?',
-    'updated_at = ?',
-  ]
-  const binds: unknown[] = [
-    input.name.trim(),
-    input.enabled === false ? 0 : 1,
-    input.template_mode ?? 'full',
-    input.default_target ?? 'mihomo',
-    input.name_template ?? null,
-    input.encrypt_mode ?? 'none',
-    input.encrypt_only ? 1 : 0,
-    input.age_recipient ?? null,
-    input.userinfo_strategy ?? 'passthrough',
-    now,
-  ]
-  if (input.passphrase !== undefined) {
-    sets.push('passphrase_enc = ?')
-    binds.push(input.passphrase ? await seal(ring, input.passphrase, passphraseCtx(id)) : null)
-  }
-  if (input.access_key !== undefined) {
-    sets.push('access_key_hash = ?')
-    binds.push(input.access_key ? await sha256Hex(input.access_key) : null)
-  }
-  binds.push(id)
-  // 订阅设置（命名模板 / userinfo / 目标客户端）都会改变输出正文，
-  // 必须递增 revision 让预生成产物与 Cache API 立即失效
-  sets.push('revision = revision + 1')
-  await env.DB.prepare(`UPDATE profiles SET ${sets.join(', ')} WHERE id = ?`).bind(...binds).run()
+  await env.DB.prepare(
+    `UPDATE profiles
+        SET name = ?, enabled = ?, template_mode = ?, default_target = ?, name_template = ?,
+            revision = revision + 1, updated_at = ?
+      WHERE id = ?`,
+  )
+    .bind(
+      input.name.trim(),
+      input.enabled === false ? 0 : 1,
+      input.template_mode ?? 'full',
+      input.default_target ?? 'mihomo',
+      input.name_template ?? null,
+      now,
+      id,
+    )
+    .run()
 }
 
 export async function deleteProfile(env: Env, id: number): Promise<void> {

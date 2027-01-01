@@ -103,7 +103,7 @@ async function main(): Promise<void> {
   const timings: Record<string, number> = {}
   for (let i = 0; i < 5; i += 1) {
     const t = performance.now()
-    const res = await call(`/sub/${token}`, { headers: ua })
+    const res = await call(`/${token}`, { headers: ua })
     await res.text()
     timings[`artifact_hit_${i}`] = performance.now() - t
     if (i === 0) {
@@ -113,21 +113,13 @@ async function main(): Promise<void> {
 
   // 非默认变体：首次现场渲染，之后走 Cache API
   const tMiss = performance.now()
-  const missRes = await call(`/sub/${token}?target=singbox`, { headers: ua })
+  const missRes = await call(`/${token}?target=singbox`, { headers: ua })
   await missRes.text()
   timings.singbox_miss = performance.now() - tMiss
   const tHit = performance.now()
-  const hitRes = await call(`/sub/${token}?target=singbox`, { headers: ua })
+  const hitRes = await call(`/${token}?target=singbox`, { headers: ua })
   await hitRes.text()
   timings.singbox_cache_hit = performance.now() - tHit
-
-  // 短链
-  const short = await call(`/api/profiles/${profileId}/short-link`, { method: 'POST' })
-  const code = ((await short.json()) as { code: string }).code
-  const tShort = performance.now()
-  const shortRes = await call(`/s/${code}`, { headers: ua })
-  await shortRes.text()
-  timings.short_first = performance.now() - tShort
 
   const avgArtifact =
     [0, 1, 2, 3, 4].reduce((sum, i) => sum + (timings[`artifact_hit_${i}`] ?? 0), 0) / 5
@@ -140,7 +132,6 @@ async function main(): Promise<void> {
   console.log(`产物命中路径 5 次均值：${avgArtifact.toFixed(1)}ms（首次 ${timings.artifact_hit_0?.toFixed(1)}ms）`)
   console.log(`singbox 现场渲染（未预生成）：${timings.singbox_miss?.toFixed(1)}ms`)
   console.log(`singbox 二次命中 Cache API：${timings.singbox_cache_hit?.toFixed(1)}ms`)
-  console.log(`短链首次（产物命中）：${timings.short_first?.toFixed(1)}ms`)
   console.log('=== 通过 ===')
 
   await mf.dispose()
