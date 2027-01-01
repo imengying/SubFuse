@@ -5,7 +5,7 @@
  *   1. 管理端改动（节点绑定、策略组、订阅设置、改名、清理）之后 —— 走 `pregenerateProfiles`
  *   2. Cron 刷新之后 —— 刷新会递增受影响 Profile 的 revision，顺带重建
  *
- * 只预生成「默认变体」（profile.default_target × template_mode × 无 sb_ver），
+ * 只预生成「默认变体」（profile.default_target × template_mode），
  * 因为这是 UA 自适应命中的主路径；其余 target 覆盖仍走现场渲染。
  */
 import type { Env } from './env'
@@ -26,7 +26,7 @@ export interface PregenerateResult {
 }
 
 function defaultVariant(row: ProfileRow): string {
-  return variantKey(row.default_target, row.template_mode, null)
+  return variantKey(row.default_target, row.template_mode)
 }
 
 /** 为单个 Profile 预生成默认变体产物 */
@@ -62,7 +62,7 @@ export async function pregenerateProfile(
     updated_at: row.updated_at,
   }
 
-  const built = await buildRender(env, ring, bundle, row.default_target, row.template_mode, null)
+  const built = await buildRender(env, ring, bundle, row.default_target, row.template_mode)
   const ms = Date.now() - started
   if (!built.ok) {
     // 空订阅：删掉旧产物，让 /sub 走负缓存路径

@@ -201,3 +201,30 @@ CREATE TABLE sessions (
   expires_at   INTEGER NOT NULL
 );
 CREATE INDEX idx_sessions_expires ON sessions (expires_at);
+
+-- ---------------------------------------------------------------------------
+-- rendered_artifacts：变更驱动预生成产物表（/sub 直取）
+--   * 按 (profile_id, revision, variant) 唯一，revision 推进后旧产物自然不可达
+--   * 含凭据，落库前 AES-256-GCM 加密（AAD 绑定 profile_id:revision:variant）
+--   * 单行超 1 MiB 不落库，回退现场渲染
+CREATE TABLE rendered_artifacts (
+  profile_id INTEGER NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
+  revision   INTEGER NOT NULL,
+  variant    TEXT    NOT NULL,          -- "<target>:<mode>"
+  entry_enc  TEXT    NOT NULL,          -- 加密 JSON：{content_type, content, filtered, warnings, userinfo, etag}
+  bytes      INTEGER NOT NULL DEFAULT 0,
+  node_count INTEGER NOT NULL DEFAULT 0,
+  build_ms   REAL    NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, revision, variant)
+);
+CREATE INDEX idx_rendered_artifacts_profile ON rendered_artifacts (profile_id);
+
+-- ---------------------------------------------------------------------------
+-- profile_short_codes：/s/:code 短码（可单独轮换/吊销，一个 profile 最多一个有效短码）
+CREATE TABLE profile_short_codes (
+  code       TEXT    PRIMARY KEY,
+  profile_id INTEGER NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX idx_short_code_profile ON profile_short_codes (profile_id);

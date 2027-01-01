@@ -1,6 +1,8 @@
-//! sing-box 渲染器：1.11 与 1.12+ 两套字段形态。
+//! sing-box 1.14+ 渲染器：
+//! - 新版带 `type` 的 DNS 服务器（含 `local` 引导解析 + `route.default_domain_resolver` 防代理域名解析环）
+//! - WireGuard 统一输出为顶层 `endpoints`（legacy wireguard outbound 已在 1.13 移除）
+//! - 原生支持 AnyTLS、REALITY、uTLS、ECH；策略组使用 `selector` / `urltest` 并将 `DIRECT` 归一为 `direct`
 
-use crate::capability::Target;
 use crate::ir::{NodeIR, Tls, Transport};
 use crate::resolve::PlanResponse;
 use serde_json::{Map, Value, json};
@@ -84,8 +86,8 @@ fn vless_or_vmess_network(t: &Transport) -> (&str, Option<Value>) {
     }
 }
 
-fn tls_object(tls: &Tls, target: Target) -> Option<Value> {
-    if !tls.enabled && !tls.is_reality() {
+fn tls_object(tls: &Tls) -> Option<Value> {
+    if !tls.enabled && !tls.is_reality() && !tls.has_ech() {
         return None;
     }
     let mut m = Map::new();
@@ -112,8 +114,14 @@ fn tls_object(tls: &Tls, target: Target) -> Option<Value> {
             }),
         );
     }
-    if !tls.ech.is_empty() && target == Target::Mihomo {
-        // sing-box 不支持 ech：不写进对象（能力矩阵已过滤）
+    if !tls.ech.is_empty() {
+        m.insert(
+            "ech".into(),
+            json!({
+                "enabled": true,
+                "config": [tls.ech],
+            }),
+        );
     }
     Some(Value::Object(m))
 }
@@ -127,8 +135,8 @@ fn base_outbound(n: &NodeIR) -> Map<String, Value> {
     m
 }
 
-/// 单个节点 → sing-box outbound JSON 对象；不支持时返回 None。
-pub fn outbound_for(n: &NodeIR, target: Target) -> Option<Value> {
+/// 单个节点 → sing-box 1.14+ outbound JSON 对象（wireguard 走 `wireguard_endpoint`）。
+pub fn outbound_for(n: &NodeIR) -> Option<Value> {
     let mut m = base_outbound(n);
     match n.protocol.as_str() {
         "vless" => {
@@ -137,14 +145,16 @@ pub fn outbound_for(n: &NodeIR, target: Target) -> Option<Value> {
             if !n.flow.is_empty() {
                 m.insert("flow".into(), json!(n.flow));
             }
+            if !n.packet_encoding.is_empty() {
+                m.insert("packet_encoding".into(), json!(n.packet_encoding));
+            }
             let (net, net_obj) = vless_or_vmess_network(&n.transport);
             if let Some(obj) = net_obj {
-                // 合并 type 字段
                 let mut merged = obj.as_object().cloned().unwrap_or_default();
                 merged.insert("type".into(), json!(net));
                 m.insert("transport".into(), Value::Object(merged));
             }
-            if let Some(tls) = tls_object(&n.tls, target) {
+            if let Some(tls) = tls_object(&n.tls) {
                 m.insert("tls".into(), tls);
             }
         }
@@ -153,11 +163,14 @@ pub fn outbound_for(n: &NodeIR, target: Target) -> Option<Value> {
             m.insert("uuid".into(), json!(n.uuid));
             m.insert("security".into(), json!(if n.cipher.is_empty() { "auto" } else { &n.cipher }));
             m.insert("alter_id".into(), json!(n.alter_id.unwrap_or(0)));
+            if !n.packet_encoding.is_empty() {
+                m.insert("packet_encoding".into(), json!(n.packet_encoding));
+            }
             let (_net, net_obj) = vless_or_vmess_network(&n.transport);
             if let Some(obj) = net_obj {
                 m.insert("transport".into(), obj);
             }
-            if let Some(tls) = tls_object(&n.tls, target) {
+            if let Some(tls) = tls_object(&n.tls) {
                 m.insert("tls".into(), tls);
             }
         }
@@ -168,7 +181,7 @@ pub fn outbound_for(n: &NodeIR, target: Target) -> Option<Value> {
             if let Some(obj) = net_obj {
                 m.insert("transport".into(), obj);
             }
-            let tls = tls_object(&n.tls, target).unwrap_or_else(|| json!({"enabled": true}));
+            let tls = tls_object(&n.tls).unwrap_or_else(|| json!({"enabled": true}));
             m.insert("tls".into(), tls);
         }
         "ss" => {
@@ -210,7 +223,7 @@ pub fn outbound_for(n: &NodeIR, target: Target) -> Option<Value> {
             if let Some(down) = parse_mbps(&n.down) {
                 m.insert("down_mbps".into(), json!(down));
             }
-            if let Some(tls) = tls_object(&n.tls, target) {
+            if let Some(tls) = tls_object(&n.tls) {
                 m.insert("tls".into(), tls);
             }
         }
@@ -231,19 +244,15 @@ pub fn outbound_for(n: &NodeIR, target: Target) -> Option<Value> {
             if let Some(v) = n.reduce_rtt {
                 m.insert("zero_rtt_handshake".into(), json!(v));
             }
-            if let Some(tls) = tls_object(&n.tls, target) {
+            if let Some(tls) = tls_object(&n.tls) {
                 m.insert("tls".into(), tls);
             }
         }
         "anytls" => {
-            if target == Target::SingBox111 {
-                return None;
-            }
             m.insert("type".into(), json!("anytls"));
             m.insert("password".into(), json!(n.password));
-            if let Some(tls) = tls_object(&n.tls, target) {
-                m.insert("tls".into(), tls);
-            }
+            let tls = tls_object(&n.tls).unwrap_or_else(|| json!({"enabled": true}));
+            m.insert("tls".into(), tls);
             if let Some(v) = n.idle_session_check_interval {
                 m.insert("idle_session_check_interval".into(), json!(format!("{v}s")));
             }
@@ -253,38 +262,6 @@ pub fn outbound_for(n: &NodeIR, target: Target) -> Option<Value> {
             if let Some(v) = n.min_idle_session {
                 m.insert("min_idle_session".into(), json!(v));
             }
-        }
-        "wireguard" => {
-            // sing-box 1.12+ 移除 legacy wireguard outbound，统一放在顶层 endpoints
-            if target == Target::SingBox112 {
-                return None;
-            }
-            m.insert("type".into(), json!("wireguard"));
-            m.remove("server");
-            m.remove("server_port");
-            let mut local = Vec::new();
-            if !n.local_address_v4.is_empty() {
-                local.push(json!(format_cidr(&n.local_address_v4, 32)));
-            }
-            if !n.local_address_v6.is_empty() {
-                local.push(json!(format_cidr(&n.local_address_v6, 128)));
-            }
-            let mut peer = Map::new();
-            peer.insert("server".into(), json!(n.server));
-            peer.insert("server_port".into(), json!(n.port));
-            peer.insert("public_key".into(), json!(n.public_key));
-            if !n.preshared_key.is_empty() {
-                peer.insert("pre_shared_key".into(), json!(n.preshared_key));
-            }
-            if !n.reserved.is_empty() {
-                peer.insert("reserved".into(), json!(n.reserved));
-            }
-            m.insert("local_address".into(), json!(local));
-            m.insert("private_key".into(), json!(n.private_key));
-            if let Some(mtu_v) = n.mtu {
-                m.insert("mtu".into(), json!(mtu_v));
-            }
-            m.insert("peers".into(), json!([Value::Object(peer)]));
         }
         "socks5" => {
             m.insert("type".into(), json!("socks"));
@@ -304,7 +281,7 @@ pub fn outbound_for(n: &NodeIR, target: Target) -> Option<Value> {
             if !n.password.is_empty() {
                 m.insert("password".into(), json!(n.password));
             }
-            if let Some(tls) = tls_object(&n.tls, target) {
+            if let Some(tls) = tls_object(&n.tls) {
                 m.insert("tls".into(), tls);
             }
         }
@@ -313,7 +290,7 @@ pub fn outbound_for(n: &NodeIR, target: Target) -> Option<Value> {
     Some(Value::Object(m))
 }
 
-/// sing-box 1.12+ 原生 WireGuard endpoint 形态。
+/// sing-box 1.14+ 原生 WireGuard endpoint。
 pub fn wireguard_endpoint(n: &NodeIR) -> Value {
     let mut local = Vec::new();
     if !n.local_address_v4.is_empty() {
@@ -354,7 +331,7 @@ fn normalize_tag(name: &str) -> String {
 }
 
 fn group_outbound(g: &crate::resolve::ResolvedGroup) -> Value {
-    // sing-box 官方只有 selector 与 urltest（无 loadbalance 类型）
+    // sing-box 只有 selector 与 urltest
     let outbound_type = match g.group_type.as_str() {
         "url-test" | "fallback" | "load-balance" => "urltest",
         _ => "selector",
@@ -380,14 +357,14 @@ fn group_outbound(g: &crate::resolve::ResolvedGroup) -> Value {
     Value::Object(m)
 }
 
-/// 渲染完整 sing-box 配置（1.11 / 1.12+）。
-pub fn render_singbox(plan: &PlanResponse, target: Target, mode: &str) -> Value {
+/// 渲染完整 sing-box 1.14+ 配置（mode=full）或节点列表（mode=nodes）。
+pub fn render_singbox(plan: &PlanResponse, mode: &str) -> Value {
     let mut outbounds: Vec<Value> = Vec::new();
     let mut endpoints: Vec<Value> = Vec::new();
     for n in &plan.nodes {
-        if target == Target::SingBox112 && n.ir.protocol == "wireguard" {
+        if n.ir.protocol == "wireguard" {
             endpoints.push(wireguard_endpoint(&n.ir));
-        } else if let Some(o) = outbound_for(&n.ir, target) {
+        } else if let Some(o) = outbound_for(&n.ir) {
             outbounds.push(o);
         }
     }
@@ -413,32 +390,26 @@ pub fn render_singbox(plan: &PlanResponse, target: Target, mode: &str) -> Value 
         .map(|g| normalize_tag(&g.name))
         .unwrap_or_else(|| "direct".into());
 
+    let mut dns_proxy = Map::new();
+    dns_proxy.insert("tag".into(), json!("dns_proxy"));
+    dns_proxy.insert("type".into(), json!("udp"));
+    dns_proxy.insert("server".into(), json!("1.1.1.1"));
+    if first_group != "direct" {
+        dns_proxy.insert("detour".into(), json!(first_group));
+    }
+
     let mut root = Map::new();
     root.insert("log".into(), json!({"level": "info"}));
-    if target == Target::SingBox112 {
-        let mut dns_server = Map::new();
-        dns_server.insert("tag".into(), json!("dns_proxy"));
-        dns_server.insert("type".into(), json!("udp"));
-        dns_server.insert("server".into(), json!("1.1.1.1"));
-        if first_group != "direct" {
-            dns_server.insert("detour".into(), json!(first_group));
-        }
-        root.insert(
-            "dns".into(),
-            json!({
-                "servers": [Value::Object(dns_server)],
-                "final": "dns_proxy"
-            }),
-        );
-    } else {
-        root.insert(
-            "dns".into(),
-            json!({
-                "servers": [{"tag": "dns_proxy", "address": "1.1.1.1"}],
-                "final": "dns_proxy"
-            }),
-        );
-    }
+    root.insert(
+        "dns".into(),
+        json!({
+            "servers": [
+                {"tag": "dns_local", "type": "local"},
+                Value::Object(dns_proxy)
+            ],
+            "final": "dns_proxy"
+        }),
+    );
     if !endpoints.is_empty() {
         root.insert("endpoints".into(), Value::Array(endpoints));
     }
@@ -447,15 +418,16 @@ pub fn render_singbox(plan: &PlanResponse, target: Target, mode: &str) -> Value 
         "route".into(),
         json!({
             "auto_detect_interface": true,
+            "default_domain_resolver": "dns_local",
             "final": first_group,
         }),
     );
     Value::Object(root)
 }
 
-/// 完整渲染入口，返回 JSON 文本。
-pub fn render_singbox_text(plan: &PlanResponse, target: Target, mode: &str) -> String {
-    let value = render_singbox(plan, target, mode);
+/// 完整渲染入口，返回格式化 JSON 文本。
+pub fn render_singbox_text(plan: &PlanResponse, mode: &str) -> String {
+    let value = render_singbox(plan, mode);
     serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".into())
 }
 
@@ -466,7 +438,10 @@ mod tests {
 
     fn plan_with(node: NodeIR) -> PlanResponse {
         let req = PlanRequest {
-            profile: ProfileSpec::default(),
+            profile: ProfileSpec {
+                target: "singbox".into(),
+                ..Default::default()
+            },
             nodes: vec![NodeSource {
                 node_key: "k1".into(),
                 ir: node,
@@ -502,7 +477,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let v = outbound_for(&n, Target::SingBox112).unwrap();
+        let v = outbound_for(&n).unwrap();
         assert_eq!(v["type"], "vless");
         assert_eq!(v["flow"], "xtls-rprx-vision");
         assert_eq!(v["tls"]["reality"]["public_key"], "PK");
@@ -510,22 +485,29 @@ mod tests {
     }
 
     #[test]
-    fn anytls_rejected_on_singbox_111() {
+    fn anytls_and_ech_rendered_for_singbox_114() {
         let n = NodeIR {
             name: "A".into(),
             protocol: "anytls".into(),
             server: "example.com".into(),
             port: 443,
             password: "pw".into(),
+            tls: Tls {
+                enabled: true,
+                sni: "example.com".into(),
+                ech: "base64-ech-cfg".into(),
+                ..Default::default()
+            },
             ..Default::default()
         };
-        assert!(outbound_for(&n, Target::SingBox111).is_none());
-        let v = outbound_for(&n, Target::SingBox112).unwrap();
+        let v = outbound_for(&n).unwrap();
         assert_eq!(v["type"], "anytls");
+        assert_eq!(v["tls"]["ech"]["enabled"], true);
+        assert_eq!(v["tls"]["ech"]["config"][0], "base64-ech-cfg");
     }
 
     #[test]
-    fn full_config_has_dns_outbounds_route() {
+    fn full_config_follows_singbox_114_dns_and_route_schema() {
         let n = NodeIR {
             name: "T".into(),
             protocol: "trojan".into(),
@@ -535,66 +517,15 @@ mod tests {
             ..Default::default()
         };
         let p = plan_with(n);
-        let v = render_singbox(&p, Target::SingBox112, "full");
-        assert!(v["dns"].is_object());
-        assert!(v["outbounds"].is_array());
+        let v = render_singbox(&p, "full");
+        assert_eq!(v["dns"]["servers"][0]["tag"], "dns_local");
+        assert_eq!(v["dns"]["servers"][0]["type"], "local");
+        assert_eq!(v["dns"]["servers"][1]["tag"], "dns_proxy");
+        assert_eq!(v["dns"]["servers"][1]["type"], "udp");
+        assert_eq!(v["dns"]["servers"][1]["server"], "1.1.1.1");
+        assert_eq!(v["dns"]["servers"][1]["detour"], "选择");
+        assert_eq!(v["route"]["default_domain_resolver"], "dns_local");
         assert_eq!(v["route"]["final"], "选择");
-    }
-
-    #[test]
-    fn nodes_mode_returns_array() {
-        let n = NodeIR {
-            name: "T".into(),
-            protocol: "trojan".into(),
-            server: "example.com".into(),
-            port: 443,
-            password: "pw".into(),
-            ..Default::default()
-        };
-        let p = plan_with(n);
-        let v = render_singbox(&p, Target::SingBox112, "nodes");
-        assert!(v.is_array());
-    }
-
-    #[test]
-    fn wireguard_uses_endpoints_on_112_and_outbounds_on_111_without_double_cidr() {
-        let n = NodeIR {
-            name: "W".into(),
-            protocol: "wireguard".into(),
-            server: "example.com".into(),
-            port: 51820,
-            private_key: "priv".into(),
-            public_key: "pub".into(),
-            local_address_v4: "192.0.2.2/32".into(),
-            ..Default::default()
-        };
-        let v111 = outbound_for(&n, Target::SingBox111).unwrap();
-        assert_eq!(v111["type"], "wireguard");
-        assert_eq!(v111["local_address"][0], "192.0.2.2/32");
-        assert_eq!(v111["peers"][0]["public_key"], "pub");
-
-        assert!(outbound_for(&n, Target::SingBox112).is_none());
-        let full112 = render_singbox(&plan_with(n), Target::SingBox112, "full");
-        assert_eq!(full112["endpoints"][0]["type"], "wireguard");
-        assert_eq!(full112["endpoints"][0]["address"][0], "192.0.2.2/32");
-        assert_eq!(full112["endpoints"][0]["peers"][0]["address"], "example.com");
-    }
-
-    #[test]
-    fn singbox_112_tags_dns_detour_and_direct_are_consistent() {
-        let n = NodeIR {
-            name: "T".into(),
-            protocol: "trojan".into(),
-            server: "example.com".into(),
-            port: 443,
-            password: "pw".into(),
-            ..Default::default()
-        };
-        let p = plan_with(n);
-        let v = render_singbox(&p, Target::SingBox112, "full");
-        assert_eq!(v["dns"]["servers"][0]["type"], "udp");
-        assert_eq!(v["dns"]["servers"][0]["server"], "1.1.1.1");
-        assert_eq!(v["dns"]["servers"][0]["detour"], "选择");
         let group = v["outbounds"]
             .as_array()
             .unwrap()
@@ -612,7 +543,42 @@ mod tests {
     }
 
     #[test]
-    fn singbox_parses_hysteria2_mbps_and_http_transport_and_omits_ws_nulls() {
+    fn nodes_mode_returns_array() {
+        let n = NodeIR {
+            name: "T".into(),
+            protocol: "trojan".into(),
+            server: "example.com".into(),
+            port: 443,
+            password: "pw".into(),
+            ..Default::default()
+        };
+        let p = plan_with(n);
+        let v = render_singbox(&p, "nodes");
+        assert!(v.is_array());
+    }
+
+    #[test]
+    fn wireguard_uses_endpoints_without_double_cidr() {
+        let n = NodeIR {
+            name: "W".into(),
+            protocol: "wireguard".into(),
+            server: "example.com".into(),
+            port: 51820,
+            private_key: "priv".into(),
+            public_key: "pub".into(),
+            local_address_v4: "192.0.2.2/32".into(),
+            ..Default::default()
+        };
+        assert!(outbound_for(&n).is_none());
+        let full = render_singbox(&plan_with(n), "full");
+        assert_eq!(full["endpoints"][0]["type"], "wireguard");
+        assert_eq!(full["endpoints"][0]["address"][0], "192.0.2.2/32");
+        assert_eq!(full["endpoints"][0]["peers"][0]["address"], "example.com");
+        assert_eq!(full["endpoints"][0]["peers"][0]["public_key"], "pub");
+    }
+
+    #[test]
+    fn parses_hysteria2_mbps_and_http_transport_and_omits_ws_nulls() {
         let hy2 = NodeIR {
             name: "H".into(),
             protocol: "hysteria2".into(),
@@ -623,7 +589,7 @@ mod tests {
             down: "200mbps".into(),
             ..Default::default()
         };
-        let o = outbound_for(&hy2, Target::SingBox112).unwrap();
+        let o = outbound_for(&hy2).unwrap();
         assert_eq!(o["up_mbps"], 100);
         assert_eq!(o["down_mbps"], 200);
 
@@ -636,7 +602,7 @@ mod tests {
             ..Default::default()
         };
         ws.transport.network = "ws".into();
-        let ow = outbound_for(&ws, Target::SingBox112).unwrap();
+        let ow = outbound_for(&ws).unwrap();
         assert!(ow["transport"].get("headers").is_none());
         assert!(ow["transport"].get("max_early_data").is_none());
 
@@ -651,7 +617,7 @@ mod tests {
         http.transport.network = "http".into();
         http.transport.http_path = vec!["/a".into()];
         http.transport.http_headers.insert("Host".into(), "cdn.example.com".into());
-        let oh = outbound_for(&http, Target::SingBox112).unwrap();
+        let oh = outbound_for(&http).unwrap();
         assert_eq!(oh["transport"]["host"][0], "cdn.example.com");
         assert_eq!(oh["transport"]["path"], "/a");
     }

@@ -58,7 +58,7 @@ D1 绑定 `DB`，静态资源绑定 `ASSETS`，限流绑定 `RATE_LIMITER` / `RA
 | 路径 | 说明 |
 | --- | --- |
 | `/api/*` | 管理 REST API（登录鉴权） |
-| `/sub/:token` | 订阅输出（UA 自适应，支持 `?target=` `?mode=` `?sb_ver=` `?format=` `?key=`） |
+| `/sub/:token` | 订阅输出（UA 自适应，支持 `?target=` `?mode=` `?format=` `?key=`；sing-box 面向 1.14+） |
 | `/s/:code` | 短码入口，与 `/sub/:token` 输出同一份配置，可单独轮换/吊销 |
 | `/import/:token` | 浏览器给落地页，客户端直接 302 到深链 |
 | 其余 | 静态资源（SPA 回退） |
@@ -69,7 +69,7 @@ D1 绑定 `DB`，静态资源绑定 `ASSETS`，限流绑定 `RATE_LIMITER` / `RA
 src/            Rust WASM 内核（parse / render / resolve / age）
 worker/         Cloudflare Worker（API、订阅链路、D1、缓存、预生成、短码）
 web/            无框架前端（TS + 手写 CSS，Vite 构建）
-migrations/     D1 迁移（0001 初始结构，0002 产物与短码）
+migrations/     D1 初始建表脚本（0001_init.sql）
 scripts/        构建 / 自检 / 部署 / 基准脚本
 tests/          单元测试 + Miniflare 集成测试
 docs/           各阶段设计文档与构建记录

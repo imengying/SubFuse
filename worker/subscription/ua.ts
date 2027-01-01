@@ -29,7 +29,3 @@ export function parseMode(value: string | null): 'full' | 'nodes' | null {
   return null
 }
 
-export function parseSbVer(value: string | null): '1.11' | '1.12' | null {
-  if (value === '1.11' || value === '1.12') return value
-  return null
-}

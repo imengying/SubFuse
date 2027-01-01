@@ -18,7 +18,7 @@ import {
   writeNegativeCache,
 } from '../cache'
 import { buildSubscriptionHeaders } from './headers'
-import { detectTargetFromUa, parseMode, parseSbVer } from './ua'
+import { detectTargetFromUa, parseMode } from './ua'
 import { wasmAgeEncrypt } from '../wasm/glue'
 import { SUB_CREDENTIAL_POLICY, SUB_IP_POLICY, consumeRateLimit } from '../rate-limit'
 import { clientIp } from '../http'
@@ -29,7 +29,6 @@ import { resolveShortCode } from '../short-code'
 export interface SubParams {
   target?: string | null
   mode?: string | null
-  sbVer?: string | null
   format?: string | null
   key?: string | null
   ua?: string | null
@@ -167,13 +166,12 @@ async function serveProfile(
   const wantsB64 = params.format === 'b64'
   const target = wantsB64 ? 'uri' : resolveTarget(bundle, params)
   const mode = wantsB64 ? 'full' : parseMode(params.mode ?? null) ?? bundle.template_mode
-  const sbVer = parseSbVer(params.sbVer ?? null)
 
   if (wantsAge) {
-    return renderAgeOutput(env, ring, bundle, row.passphrase_enc, target, mode, sbVer, params.format === 'age-armor')
+    return renderAgeOutput(env, ring, bundle, row.passphrase_enc, target, mode, params.format === 'age-armor')
   }
 
-  const variant = variantKey(target, mode, sbVer)
+  const variant = variantKey(target, mode)
   const cacheKey = `${CACHE_ORIGIN}/sub/v1/p${bundle.id}/r${bundle.revision}/${variant}/${credHash}`
 
   if (cache) {
@@ -198,10 +196,10 @@ async function serveProfile(
     }
     artifactHit = true
   } else {
-    built = await buildRender(env, ring, bundle, target, mode, sbVer)
+    built = await buildRender(env, ring, bundle, target, mode)
     // 默认变体（UA 自适应主路径）现场渲染出来后回填产物，下次就只剩一条 SELECT。
     // 放后台（waitUntil）不增加本次延迟；非默认变体不回填，否则表会按变体数膨胀。
-    if (built.ok && variant === variantKey(bundle.default_target, bundle.template_mode, null)) {
+    if (built.ok && variant === variantKey(bundle.default_target, bundle.template_mode)) {
       const payload = {
         content_type: built.contentType,
         content: built.content,
@@ -283,13 +281,12 @@ async function renderAgeOutput(
   passphraseEnc: string | null,
   target: string,
   mode: string,
-  sbVer: string | null,
   armor: boolean,
 ): Promise<Response> {
   if (bundle.encrypt_mode === 'none') {
     return new Response('未启用加密输出', { status: 404, headers: { 'x-robots-tag': 'noindex' } })
   }
-  const built = await buildRender(env, ring, bundle, target, mode, sbVer)
+  const built = await buildRender(env, ring, bundle, target, mode)
   if (!built.ok) return notFound()
 
   let ageReq: Record<string, unknown>

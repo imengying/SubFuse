@@ -3,7 +3,7 @@
  * ============================================================================
  * 路由：
  *   /api/*      → 管理 REST API（鉴权内置）
- *   /sub/:token → 订阅输出（UA 自适应 + ?target=/mode=/sb_ver=/format=）
+ *   /sub/:token → 订阅输出（UA 自适应 + ?target=/mode=/format=）
  *   /import/:token → 浏览器导入落地页 / 非浏览器 302 深链（?target=）
  *   /s/:code    → 短码入口（与 /sub/:token 等价输出，可单独轮换/吊销）
  *   其余        → ASSETS（静态资源，SPA 回退）
@@ -68,7 +68,6 @@ async function routeSub(
   const params: SubParams = {
     target: q.get('target'),
     mode: q.get('mode'),
-    sbVer: q.get('sb_ver'),
     format: q.get('format'),
     key: q.get('key'),
     ua: request.headers.get('user-agent'),

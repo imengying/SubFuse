@@ -154,7 +154,7 @@ describe('规模化与预生成产物', () => {
     const row = (artifacts.results ?? [])[0]
     expect(row).toBeTruthy()
     expect(row?.node_count).toBe(500)
-    expect(row?.variant).toBe('mihomo:full:auto')
+    expect(row?.variant).toBe('mihomo:full')
     expect(Number(row?.bytes ?? 0)).toBeGreaterThan(100_000)
   }, 120_000)
 

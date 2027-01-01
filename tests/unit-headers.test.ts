@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { parseUserinfo, serializeUserinfo, aggregateUserinfo, buildSubscriptionHeaders } from '../worker/subscription/headers'
-import { detectTargetFromUa, isBrowserUa, parseMode, parseSbVer } from '../worker/subscription/ua'
+import { detectTargetFromUa, isBrowserUa, parseMode } from '../worker/subscription/ua'
 import {
   buildImportDeepLink,
   parseImportTarget,
@@ -54,7 +54,7 @@ describe('subscription headers', () => {
 describe('client UA detection', () => {
   test('detects targets', () => {
     expect(detectTargetFromUa('clash-verge/1.0')).toBe('mihomo')
-    expect(detectTargetFromUa('sing-box 1.12.0')).toBe('singbox')
+    expect(detectTargetFromUa('sing-box 1.14.0')).toBe('singbox')
     expect(detectTargetFromUa('Surge iOS/3000')).toBe('surge')
     expect(detectTargetFromUa('Loon/2.0')).toBe('loon')
     expect(detectTargetFromUa('Shadowrocket/2000')).toBe('uri')
@@ -66,8 +66,6 @@ describe('client UA detection', () => {
     expect(isBrowserUa('clash-verge/1.0')).toBe(false)
     expect(parseMode('nodes')).toBe('nodes')
     expect(parseMode('bad')).toBeNull()
-    expect(parseSbVer('1.11')).toBe('1.11')
-    expect(parseSbVer('2')).toBeNull()
   })
 })
 

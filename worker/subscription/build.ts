@@ -59,9 +59,9 @@ export function safeParseFilters(text: string | null | undefined): Record<string
   }
 }
 
-/** 产物变体的缓存键：target + mode + sb_ver（空写 auto） */
-export function variantKey(target: string, mode: string, sbVer: string | null): string {
-  return `${target}:${mode}:${sbVer ?? 'auto'}`
+/** 产物变体的缓存键：target + mode */
+export function variantKey(target: string, mode: string): string {
+  return `${target}:${mode}`
 }
 
 export async function listGroupsWithBindings(env: Env, profileId: number): Promise<ResolvedGroup[]> {
@@ -198,7 +198,6 @@ export async function buildRender(
   bundle: ProfileBundle,
   target: string,
   mode: string,
-  sbVer: string | null,
 ): Promise<BuildResult | BuildFail> {
   const allProfileNodes = await listProfileNodes(env, bundle.id)
   // profile_nodes.enabled 是「这条绑定是否参与输出」的开关（按订阅单独停用某个节点）
@@ -218,7 +217,6 @@ export async function buildRender(
         name: bundle.name,
         mode,
         target,
-        sb_ver: sbVer,
         name_template: bundle.name_template,
         userinfo_strategy: bundle.userinfo_strategy,
       },

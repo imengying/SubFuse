@@ -276,14 +276,17 @@ describe('SubFuse Worker 集成链路', () => {
     await again.arrayBuffer()
   })
 
-  test('?target= 覆盖 UA 识别', async () => {
+  test('?target=singbox 输出 sing-box 1.14+ 合法结构', async () => {
     const res = await call(`/sub/${profileToken}?target=singbox`, {
       headers: { 'user-agent': 'clash-verge/1.7.0' },
     })
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toContain('json')
-    const body = await res.text()
-    expect(body).toContain('"outbounds"')
+    const cfg = (await res.json()) as Record<string, any>
+    expect(Array.isArray(cfg.outbounds)).toBe(true)
+    expect(cfg.dns?.servers?.[0]?.type).toBe('local')
+    expect(cfg.dns?.servers?.[1]?.type).toBe('udp')
+    expect(cfg.route?.default_domain_resolver).toBe('dns_local')
   })
 
   test('?mode=nodes 只输出节点', async () => {

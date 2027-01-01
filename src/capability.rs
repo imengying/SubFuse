@@ -5,8 +5,8 @@ use crate::ir::NodeIR;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Target {
     Mihomo,
-    SingBox111,
-    SingBox112,
+    /// sing-box 1.14+（纯新版 DNS / default_domain_resolver / WireGuard endpoints / ECH）
+    SingBox,
     Uri,
     Surge,
     Loon,
@@ -16,8 +16,7 @@ impl Target {
     pub fn parse(s: &str) -> Option<Target> {
         match s.trim().to_lowercase().as_str() {
             "mihomo" | "clash" | "stash" => Some(Target::Mihomo),
-            "singbox" | "sing-box" | "singbox:1.12" => Some(Target::SingBox112),
-            "singbox:1.11" | "singbox-1.11" => Some(Target::SingBox111),
+            "singbox" | "sing-box" => Some(Target::SingBox),
             "uri" | "base64" | "b64" => Some(Target::Uri),
             "surge" => Some(Target::Surge),
             "loon" => Some(Target::Loon),
@@ -28,8 +27,7 @@ impl Target {
     pub fn as_str(&self) -> &'static str {
         match self {
             Target::Mihomo => "mihomo",
-            Target::SingBox111 => "singbox:1.11",
-            Target::SingBox112 => "singbox:1.12",
+            Target::SingBox => "singbox",
             Target::Uri => "uri",
             Target::Surge => "surge",
             Target::Loon => "loon",
@@ -39,22 +37,11 @@ impl Target {
     pub fn content_type(&self) -> &'static str {
         match self {
             Target::Mihomo => "text/yaml; charset=utf-8",
-            Target::SingBox111 | Target::SingBox112 => "application/json; charset=utf-8",
+            Target::SingBox => "application/json; charset=utf-8",
             Target::Uri => "text/plain; charset=utf-8",
             Target::Surge | Target::Loon => "text/plain; charset=utf-8",
         }
     }
-}
-
-pub fn parse_target(target: &str, sb_ver: Option<&str>) -> Option<Target> {
-    let t = target.trim().to_lowercase();
-    if t == "singbox" || t == "sing-box" {
-        return match sb_ver {
-            Some("1.11") => Some(Target::SingBox111),
-            _ => Some(Target::SingBox112),
-        };
-    }
-    Target::parse(&t)
 }
 
 fn protocol_supported(t: Target, protocol: &str) -> bool {
@@ -63,8 +50,8 @@ fn protocol_supported(t: Target, protocol: &str) -> bool {
         "ss" | "vmess" | "trojan" | "hysteria2" => true,
         "vless" => !matches!(t, Surge),
         "tuic" => !matches!(t, Uri),
-        "anytls" => matches!(t, Mihomo | SingBox112 | Loon),
-        "wireguard" => matches!(t, Mihomo | SingBox111 | SingBox112 | Surge),
+        "anytls" => matches!(t, Mihomo | SingBox | Loon),
+        "wireguard" => matches!(t, Mihomo | SingBox | Surge),
         "socks5" | "http" => !matches!(t, Uri),
         _ => false,
     }
@@ -92,7 +79,7 @@ pub fn check_support(t: Target, n: &NodeIR) -> Option<&'static str> {
                 return Some("unsupported_transport");
             }
         }
-        SingBox111 | SingBox112 => {
+        SingBox => {
             if network == "xhttp" {
                 return Some("unsupported_transport");
             }
@@ -108,12 +95,12 @@ pub fn check_support(t: Target, n: &NodeIR) -> Option<&'static str> {
     if n.tls.is_reality() && matches!(t, Surge) {
         return Some("unsupported_reality");
     }
-    // ECH
-    if n.tls.has_ech() && !matches!(t, Mihomo) {
+    // ECH：mihomo 与 sing-box 1.14+ 均原生支持
+    if n.tls.has_ech() && !matches!(t, Mihomo | SingBox) {
         return Some("unsupported_ech");
     }
     // Vision flow
-    if n.protocol == "vless" && n.flow.contains("vision") && !matches!(t, Mihomo | SingBox111 | SingBox112 | Loon) {
+    if n.protocol == "vless" && n.flow.contains("vision") && !matches!(t, Mihomo | SingBox | Loon) {
         return Some("unsupported_flow");
     }
     // ss 插件
@@ -147,7 +134,7 @@ mod tests {
     }
 
     #[test]
-    fn anytls_only_new_singbox_and_mihomo_and_loon() {
+    fn anytls_supported_on_mihomo_singbox_and_loon() {
         let n = NodeIR {
             name: "A".into(),
             protocol: "anytls".into(),
@@ -157,9 +144,8 @@ mod tests {
             ..Default::default()
         };
         assert!(check_support(Target::Mihomo, &n).is_none());
-        assert!(check_support(Target::SingBox112, &n).is_none());
+        assert!(check_support(Target::SingBox, &n).is_none());
         assert!(check_support(Target::Loon, &n).is_none());
-        assert_eq!(check_support(Target::SingBox111, &n), Some("unsupported_protocol"));
         assert_eq!(check_support(Target::Uri, &n), Some("unsupported_protocol"));
         assert_eq!(check_support(Target::Surge, &n), Some("unsupported_protocol"));
     }
@@ -171,7 +157,7 @@ mod tests {
         assert_eq!(check_support(Target::Surge, &n), Some("unsupported_protocol"));
         // mihomo / sing-box 支持 reality
         assert!(check_support(Target::Mihomo, &n).is_none());
-        assert!(check_support(Target::SingBox112, &n).is_none());
+        assert!(check_support(Target::SingBox, &n).is_none());
     }
 
     #[test]
@@ -197,25 +183,26 @@ mod tests {
     fn xhttp_filtered_for_singbox() {
         let mut n = vless_reality();
         n.transport.network = "xhttp".into();
-        assert_eq!(check_support(Target::SingBox112, &n), Some("unsupported_transport"));
+        assert_eq!(check_support(Target::SingBox, &n), Some("unsupported_transport"));
         assert!(check_support(Target::Mihomo, &n).is_none());
     }
 
     #[test]
-    fn parse_target_with_sb_ver() {
-        assert_eq!(parse_target("singbox", Some("1.11")), Some(Target::SingBox111));
-        assert_eq!(parse_target("singbox", Some("1.12")), Some(Target::SingBox112));
-        assert_eq!(parse_target("singbox", None), Some(Target::SingBox112));
-        assert_eq!(parse_target("unknown", None), None);
+    fn target_parse_handles_singbox_and_unknown() {
+        assert_eq!(Target::parse("singbox"), Some(Target::SingBox));
+        assert_eq!(Target::parse("sing-box"), Some(Target::SingBox));
+        assert_eq!(Target::parse("unknown"), None);
     }
 
     #[test]
-    fn ech_filtered_for_non_mihomo() {
+    fn ech_supported_on_mihomo_and_singbox_only() {
         let mut n = vless_reality();
         n.tls.reality_public_key.clear();
         n.tls.reality_short_id.clear();
         n.tls.ech = "ech-config".into();
         assert!(check_support(Target::Mihomo, &n).is_none());
-        assert_eq!(check_support(Target::SingBox112, &n), Some("unsupported_ech"));
+        assert!(check_support(Target::SingBox, &n).is_none());
+        assert_eq!(check_support(Target::Loon, &n), Some("unsupported_ech"));
+        assert_eq!(check_support(Target::Uri, &n), Some("unsupported_ech"));
     }
 }

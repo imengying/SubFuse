@@ -1,6 +1,6 @@
 //! Profile 解析：合并、消歧、命名、能力过滤、策略组求解、空组兜底。
 
-use crate::capability::{Target, check_support, parse_target};
+use crate::capability::{Target, check_support};
 use crate::ir::NodeIR;
 use crate::naming::render_template;
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,6 @@ pub struct ProfileSpec {
     /// full | nodes
     pub mode: String,
     pub target: String,
-    pub sb_ver: Option<String>,
     pub name_template: Option<String>,
     pub userinfo_strategy: String,
 }
@@ -24,7 +23,6 @@ impl Default for ProfileSpec {
             name: String::new(),
             mode: "full".into(),
             target: "mihomo".into(),
-            sb_ver: None,
             name_template: None,
             userinfo_strategy: "passthrough".into(),
         }
@@ -191,9 +189,9 @@ pub fn resolve_unique_names<'a>(
     result
 }
 
-/// 目标解析：优先显式 target，其次 sb_ver。
+/// 目标解析：未知目标默认回退 Mihomo。
 pub fn resolve_target(profile: &ProfileSpec) -> Target {
-    parse_target(&profile.target, profile.sb_ver.as_deref()).unwrap_or(Target::Mihomo)
+    Target::parse(&profile.target).unwrap_or(Target::Mihomo)
 }
 
 /// 执行 Profile 解析（不渲染）。

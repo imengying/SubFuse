@@ -12,7 +12,7 @@ pub fn render_plan(plan: &PlanResponse, target: Target, mode: &str, profile_name
     let content_type = target.content_type().to_string();
     let content = match target {
         Target::Mihomo => mihomo::render_mihomo(plan, mode, profile_name),
-        Target::SingBox111 | Target::SingBox112 => singbox::render_singbox_text(plan, target, mode),
+        Target::SingBox => singbox::render_singbox_text(plan, mode),
         Target::Uri => {
             if mode == "nodes" {
                 uri::render_uri_list(plan)
@@ -58,7 +58,6 @@ mod tests {
                     name: "测试订阅".into(),
                     mode: mode.into(),
                     target: target.into(),
-                    sb_ver: None,
                     name_template: None,
                     userinfo_strategy: "passthrough".into(),
                 },
@@ -109,14 +108,11 @@ mod tests {
     }
 
     #[test]
-    fn singbox_1_11_vs_1_12_reported_filtered() {
-        let mut req = request("singbox", "full", "anytls");
-        req.plan.profile.sb_ver = Some("1.11".into());
-        let r_111 = render(req.clone());
-        assert_eq!(r_111.filtered.len(), 1);
-        assert_eq!(r_111.filtered[0].reason, "unsupported_protocol");
-        req.plan.profile.sb_ver = Some("1.12".into());
-        let r_112 = render(req);
-        assert!(r_112.filtered.is_empty());
+    fn singbox_1_14_supports_anytls() {
+        let req = request("singbox", "full", "anytls");
+        let r = render(req);
+        assert!(r.ok);
+        assert!(r.filtered.is_empty());
+        assert!(r.content.contains("\"type\": \"anytls\""));
     }
 }

@@ -663,7 +663,7 @@ async function postImpact(request: Request, env: Env, execute: boolean): Promise
 
 async function previewProfile(request: Request, env: Env, path: string): Promise<Response> {
   const profileId = Number(path.split('/')[3])
-  const body = await readJson<{ target?: string; mode?: string; sb_ver?: string }>(request)
+  const body = await readJson<{ target?: string; mode?: string }>(request)
   const profile = await getProfile(env, profileId)
   if (!profile) throw new ApiError(404, 'NOT_FOUND', '订阅不存在')
   const ring = parseMasterKeys(env.MASTER_KEY)
@@ -695,7 +695,6 @@ async function previewProfile(request: Request, env: Env, path: string): Promise
       name: profile.name,
       mode: body.mode ?? profile.template_mode,
       target: body.target ?? profile.default_target,
-      sb_ver: body.sb_ver ?? null,
       name_template: profile.name_template,
       userinfo_strategy: profile.userinfo_strategy,
     },
