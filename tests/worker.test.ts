@@ -200,7 +200,7 @@ describe('SubFuse Worker 集成链路', () => {
   test('创建 Profile 并绑定全部节点', async () => {
     const res = await call('/api/profiles', {
       method: 'POST',
-      body: JSON.stringify({ name: '我的订阅', default_target: 'mihomo' }),
+      body: JSON.stringify({ name: '我的订阅' }),
     })
     expect(res.status).toBe(201)
     profileId = (await json(res)).id

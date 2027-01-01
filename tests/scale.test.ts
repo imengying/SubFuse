@@ -130,7 +130,7 @@ describe('规模化与预生成产物', () => {
   test('绑定 500 节点后预生成产物落库', async () => {
     const created = await call('/api/profiles', {
       method: 'POST',
-      body: JSON.stringify({ name: '大规模订阅', default_target: 'mihomo' }),
+      body: JSON.stringify({ name: '大规模订阅' }),
     })
     expect(created.status).toBe(201)
     profileId = (await json(created)).id
@@ -177,31 +177,25 @@ describe('规模化与预生成产物', () => {
     expect(sbBody).toContain('"outbounds"')
   }, 120_000)
 
-  test('改订阅设置（name_template）立即影响输出：revision 必须递增', async () => {
-    const before = await json(await call(`/api/profiles/${profileId}/preview`, {
-      method: 'POST',
-      body: JSON.stringify({ target: 'mihomo' }),
-    }))
-    expect(String(before.content)).toContain('节点 0')
-
+  test('改订阅设置（template_mode）立即影响输出：revision 必须递增', async () => {
     const updated = await call(`/api/profiles/${profileId}`, {
       method: 'PUT',
-      body: JSON.stringify({ name_template: '{name}-{index}' }),
+      body: JSON.stringify({ template_mode: 'nodes' }),
     })
     expect(updated.status).toBe(200)
     await updated.arrayBuffer()
 
-    // 预生成产物必须重建（否则 /sub 会一直返回改名前的正文）
+    // 预生成产物必须重建为仅节点模式
     const res = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
     expect(res.headers.get('x-subfuse-artifact')).toBe('HIT')
     const body = await res.text()
-    expect(body).toContain('节点 0-1')
-    expect(body).not.toContain('name: 节点 0\n')
+    expect(body).toContain('proxies:')
+    expect(body).not.toContain('proxy-groups:')
 
-    // 复原模板，避免影响后面的断言
+    // 复原为完整配置模式
     const restore = await call(`/api/profiles/${profileId}`, {
       method: 'PUT',
-      body: JSON.stringify({ name_template: '' }),
+      body: JSON.stringify({ template_mode: 'full' }),
     })
     expect(restore.status).toBe(200)
     await restore.arrayBuffer()

@@ -283,6 +283,6 @@ export function renderPreview(
   return el(
     'div',
     { class: 'stack' },
-    card('生成配置', el('div', { class: 'stack' }, toolbar, bodyHost), '与订阅链接使用同一套解析与渲染逻辑，可即时切换客户端格式。'),
+    card('生成配置', el('div', { class: 'stack' }, toolbar, bodyHost), '实时预览各客户端配置输出'),
   )
 }

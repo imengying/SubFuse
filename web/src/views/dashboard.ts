@@ -291,11 +291,11 @@ export function renderDashboard(
     el(
       'div',
       { class: 'dashboard-split' },
-      card('协议分布', protocolBody, '按活跃节点解析出的协议统计', {
+      card('协议分布', protocolBody, '活跃节点协议占比', {
         iconPath: ICONS.waypoints,
         action: badge(`${sortedProtocols.length} 种`, 'default'),
       }),
-      card('源健康', healthBody, '节点数与最近一次刷新结果', {
+      card('源健康', healthBody, '节点数与刷新状态', {
         iconPath: ICONS.layers,
         action: manageSourcesBtn,
       }),

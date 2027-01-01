@@ -130,7 +130,7 @@ describe('节点编辑', () => {
 
     const created = await call('/api/profiles', {
       method: 'POST',
-      body: JSON.stringify({ name: '订阅', default_target: 'mihomo' }),
+      body: JSON.stringify({ name: '订阅' }),
     })
     expect(created.status).toBe(201)
     profileId = (await json(created)).id

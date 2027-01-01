@@ -45,8 +45,6 @@ export interface ProfileBundle {
   token: string
   enabled: boolean
   template_mode: 'full' | 'nodes'
-  default_target: string
-  name_template: string | null
   revision: number
   sort_order: number
   created_at: number

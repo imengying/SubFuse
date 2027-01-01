@@ -5,6 +5,7 @@ import type { Env } from './env'
 import { parseMasterKeys, type KeyRing } from './crypto'
 import { getProfile, listProfiles, type ProfileRow } from './db'
 import { buildRender, variantKey } from './subscription/build'
+import { DEFAULT_SUBSCRIPTION_TARGET } from './subscription/ua'
 import { writeArtifact, pruneArtifacts } from './artifact'
 
 export interface PregenerateResult {
@@ -18,7 +19,7 @@ export interface PregenerateResult {
 }
 
 function defaultVariant(row: ProfileRow): string {
-  return variantKey(row.default_target, row.template_mode)
+  return variantKey(DEFAULT_SUBSCRIPTION_TARGET, row.template_mode)
 }
 
 /** 为单个 Profile 预生成默认变体产物 */
@@ -39,15 +40,13 @@ export async function pregenerateProfile(
     token: '',
     enabled: row.enabled === 1,
     template_mode: row.template_mode,
-    default_target: row.default_target,
-    name_template: row.name_template,
     revision: row.revision,
     sort_order: row.sort_order,
     created_at: row.created_at,
     updated_at: row.updated_at,
   }
 
-  const built = await buildRender(env, ring, bundle, row.default_target, row.template_mode)
+  const built = await buildRender(env, ring, bundle, DEFAULT_SUBSCRIPTION_TARGET, row.template_mode)
   const ms = Date.now() - started
   if (!built.ok) {
     await pruneArtifacts(env, profileId, row.revision)

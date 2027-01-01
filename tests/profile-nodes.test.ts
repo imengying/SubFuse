@@ -117,7 +117,7 @@ describe('订阅断链修复', () => {
   test('新建订阅默认绑定全部可用节点，/sub 立刻可用', async () => {
     const created = await call('/api/profiles', {
       method: 'POST',
-      body: JSON.stringify({ name: '新订阅', default_target: 'mihomo' }),
+      body: JSON.stringify({ name: '新订阅' }),
     })
     expect(created.status).toBe(201)
     const body = await json(created)
@@ -138,7 +138,7 @@ describe('订阅断链修复', () => {
   test('显式传空数组可以先不绑节点', async () => {
     const created = await call('/api/profiles', {
       method: 'POST',
-      body: JSON.stringify({ name: '空订阅', default_target: 'mihomo', node_keys: [] }),
+      body: JSON.stringify({ name: '空订阅', node_keys: [] }),
     })
     expect(created.status).toBe(201)
     const body = await json(created)
@@ -186,8 +186,8 @@ describe('订阅断链修复', () => {
     await cleared.arrayBuffer()
   }, 120_000)
 
-  test('命名优先级：name_override > 模板 > display_name > 原名', async () => {
-    // 1) display_name 生效（默认无模板无 override）
+  test('命名优先级：name_override > display_name > 原名', async () => {
+    // 1) display_name 生效
     await call('/api/nodes/edit', {
       method: 'POST',
       body: JSON.stringify({ node_key: hkKey, display_name: '改名层级' }),
@@ -195,16 +195,7 @@ describe('订阅断链修复', () => {
     let text = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
     expect(text).toContain('改名层级')
 
-    // 2) 模板压过 display_name
-    await call(`/api/profiles/${profileId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ name_template: '{name}#{index}' }),
-    })
-    text = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
-    // {name} 取自 ir.name（已被 display_name 覆盖），index 取决于节点池排序（按名字排第 3）
-    expect(text).toMatch(/改名层级#\d+/)
-
-    // 3) name_override 压过模板
+    // 2) name_override 压过 display_name
     await call(`/api/profiles/${profileId}/nodes`, {
       method: 'PUT',
       body: JSON.stringify({
@@ -219,7 +210,6 @@ describe('订阅断链修复', () => {
     expect(text).toContain('强制覆盖')
 
     // 复原
-    await call(`/api/profiles/${profileId}`, { method: 'PUT', body: JSON.stringify({ name_template: '' }) })
     await call(`/api/profiles/${profileId}/nodes`, {
       method: 'PUT',
       body: JSON.stringify({ selections: nodeKeys.map((key, index) => ({ node_key: key, position: index })) }),

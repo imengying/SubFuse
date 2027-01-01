@@ -16,7 +16,7 @@ import {
   writeNegativeCache,
 } from '../cache'
 import { buildSubscriptionHeaders } from './headers'
-import { detectTargetFromUa, parseMode } from './ua'
+import { DEFAULT_SUBSCRIPTION_TARGET, detectTargetFromUa, parseMode } from './ua'
 import { SUB_CREDENTIAL_POLICY, SUB_IP_POLICY, consumeRateLimit } from '../rate-limit'
 import { clientIp } from '../http'
 import { buildRender, variantKey, type BuildResult } from './build'
@@ -106,7 +106,7 @@ async function serveProfile(
     artifactHit = true
   } else {
     built = await buildRender(env, ring, bundle, target, mode)
-    if (built.ok && variant === variantKey(bundle.default_target, bundle.template_mode)) {
+    if (built.ok && variant === variantKey(DEFAULT_SUBSCRIPTION_TARGET, bundle.template_mode)) {
       const payload = {
         content_type: built.contentType,
         content: built.content,
@@ -159,10 +159,10 @@ function matchesEtag(ifNoneMatch: string, etag: string): boolean {
     .some((candidate) => candidate === '*' || candidate === normalize(etag))
 }
 
-function resolveTarget(bundle: ProfileBundle, params: SubParams): string {
+function resolveTarget(_bundle: ProfileBundle, params: SubParams): string {
   if (params.target) return params.target.toLowerCase()
   const fromUa = detectTargetFromUa(params.ua)
-  return fromUa ?? bundle.default_target
+  return fromUa ?? DEFAULT_SUBSCRIPTION_TARGET
 }
 
 function contentTypeSuffix(contentType: string): string {

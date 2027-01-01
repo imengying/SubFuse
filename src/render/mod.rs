@@ -58,7 +58,6 @@ mod tests {
                     name: "测试订阅".into(),
                     mode: mode.into(),
                     target: target.into(),
-                    name_template: None,
                 },
                 nodes: vec![NodeSource {
                     node_key: "k1".into(),

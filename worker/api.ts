@@ -8,6 +8,7 @@ import { parseMasterKeys } from './crypto'
 import { clientIp, errorResponse, json, readJson } from './http'
 import { pregenerateAll, pregenerateProfiles } from './pregenerate'
 import { loadNodesByKeys } from './subscription/build'
+import { DEFAULT_SUBSCRIPTION_TARGET } from './subscription/ua'
 import { API_POLICY, consumeRateLimit } from './rate-limit'
 import {
   readTurnstileSettings,
@@ -454,8 +455,6 @@ function profileBody(body: Record<string, unknown>, existing?: ProfileInput): Pr
     name: String(body.name ?? existing?.name ?? '').trim(),
     enabled: body.enabled === undefined ? existing?.enabled : Boolean(body.enabled),
     template_mode: (body.template_mode as ProfileInput['template_mode']) ?? existing?.template_mode,
-    default_target: typeof body.default_target === 'string' ? body.default_target : existing?.default_target,
-    name_template: body.name_template === undefined ? existing?.name_template : (body.name_template as string | null),
     sort_order: typeof body.sort_order === 'number' ? body.sort_order : existing?.sort_order,
   }
 }
@@ -500,8 +499,6 @@ async function putProfile(request: Request, env: Env, path: string): Promise<Res
     name: existing.name,
     enabled: existing.enabled === 1,
     template_mode: existing.template_mode as 'full' | 'nodes',
-    default_target: existing.default_target,
-    name_template: existing.name_template,
   })
   await updateProfile(env, parseMasterKeys(env.MASTER_KEY), id, input)
   await pregenerateProfiles(env, [id])
@@ -641,8 +638,7 @@ async function previewProfile(request: Request, env: Env, path: string): Promise
     profile: {
       name: profile.name,
       mode: body.mode ?? profile.template_mode,
-      target: body.target ?? profile.default_target,
-      name_template: profile.name_template,
+      target: body.target ?? DEFAULT_SUBSCRIPTION_TARGET,
     },
     nodes,
     selections: profileNodes.map((pn) => ({

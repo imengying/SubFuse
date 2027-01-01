@@ -26,7 +26,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
     const errorHost = el('div')
     openDialog({
       title: `导入节点到「${source.name}」`,
-      description: '支持明文分享链接、Base64 订阅与 Clash YAML，增量合并到当前源，不会覆盖已有节点。',
+      description: '支持分享链接、Base64 与 Clash YAML（增量合并）。',
       content: el('div', { class: 'stack' }, field({ label: '节点内容' }, contentInput), errorHost),
       actions: [
         { label: '取消', onClick: () => undefined },
@@ -75,15 +75,15 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
     const manualContentInput = textareaInput('', '粘贴分享链接、Base64 订阅或 Clash YAML（也可创建后再导入）…')
     const errorHost = el('div')
 
-    const urlField = field({ label: '上游地址', hint: '仅支持公网 http(s)；内网、回环与元数据地址会被拒绝' }, urlInput)
+    const urlField = field({ label: '订阅地址' }, urlInput)
     const remoteMetaGrid = el(
       'div',
       { class: 'form-grid form-grid-2' },
-      field({ label: '刷新间隔（分钟）', hint: '默认 720 分钟（12 小时）' }, intervalInput),
-      field({ label: 'User-Agent', hint: '留空使用默认标识' }, uaInput),
+      field({ label: '刷新间隔（分钟）' }, intervalInput),
+      field({ label: 'User-Agent' }, uaInput),
     )
     const manualContentField = field(
-      { label: '节点内容（可选）', hint: '填写后将在创建源时立即解析并导入节点' },
+      { label: '节点内容（可选）' },
       manualContentInput,
     )
 
@@ -131,8 +131,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
 
     openDialog({
       title: source ? '编辑源' : '添加源',
-      description: source ? undefined : '远端源按刷新间隔抓取并解析；手工源支持直接粘贴导入节点。',
-      content: body,
+            content: body,
       actions: [
         { label: '取消', onClick: () => undefined },
         {
@@ -234,7 +233,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
           click: async () => {
             const confirmed = await confirmDialog({
               title: `删除源「${source.name}」？`,
-              description: '该源的节点与它们在订阅、策略组里的绑定会一并被级联清理，且不可恢复。',
+              description: '关联节点与订阅绑定会一并清理，不可恢复。',
               confirmLabel: '删除',
               danger: true,
             })
@@ -310,7 +309,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
   return el(
     'div',
     { class: 'stack' },
-    card('源管理', list, '导入上游订阅或手工节点，远端源按刷新间隔自动同步。', {
+    card('源管理', list, '远端自动同步，手工支持增量导入', {
       action: addButton,
     }),
   )

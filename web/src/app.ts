@@ -102,7 +102,7 @@ export function bootApp(root: HTMLElement): void {
         for (const p of state.profiles) {
           const metaEl = shell.main.querySelector<HTMLElement>(`[data-profile-meta="${p.id}"]`)
           if (metaEl) {
-            metaEl.textContent = `r${p.revision} · 默认 ${p.default_target} · ${p.template_mode === 'nodes' ? '仅节点' : '完整配置'}`
+            metaEl.textContent = `r${p.revision} · 通用订阅 · ${p.template_mode === 'nodes' ? '仅节点' : '完整配置'}`
           }
         }
       }
@@ -133,7 +133,7 @@ export function bootApp(root: HTMLElement): void {
 
   function openPreview(profile: ProfileBundle): void {
     previewView.profileId = profile.id
-    previewView.target = profile.default_target || 'mihomo'
+    previewView.target = 'mihomo'
     previewView.mode = profile.template_mode === 'nodes' ? 'nodes' : 'full'
     previewView.result = null
     previewView.error = null

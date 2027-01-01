@@ -232,7 +232,7 @@ export function createGroupManager(options: GroupManagerOptions): HTMLElement {
           'div',
           { class: 'empty' },
           el('strong', { text: '还没有策略组' }),
-          el('span', { text: '策略组决定客户端里每个分组能看到哪些节点；不建策略组也可以直接拉取节点。' }),
+          el('span', { text: '可选配置，不建策略组也能直接拉取节点。' }),
         ),
       )
       return

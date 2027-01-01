@@ -188,12 +188,13 @@ export interface DialogOptions {
   description?: string
   content?: Node
   actions?: DialogAction[]
+  dialogClass?: string
 }
 
 export function openDialog(options: DialogOptions): { close: () => void; dialog: HTMLElement } {
   const overlay = el('div', { class: 'dialog-overlay' })
   const dialog = el('div', {
-    class: 'dialog',
+    class: options.dialogClass ? `dialog ${options.dialogClass}` : 'dialog',
     attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': options.title },
   })
   const close = () => {

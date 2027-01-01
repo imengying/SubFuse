@@ -159,7 +159,6 @@ export async function buildRender(
         name: bundle.name,
         mode,
         target,
-        name_template: bundle.name_template,
       },
       nodes: nodeBundles.map((n) => ({
         node_key: n.node_key,

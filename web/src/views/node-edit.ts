@@ -203,11 +203,10 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
 
   openDialog({
     title: '编辑节点',
-    description: '改动协议 / 地址 / 端口 / 凭据 / 传输层会让节点身份变化，绑定会自动迁移到新身份。',
     content: el(
       'div',
       { class: 'stack' },
-      field({ label: '显示名', hint: '留空则用上游原名' }, displayName),
+      field({ label: '显示名' }, displayName),
       field({ label: '协议' }, protocolSelect),
       field({ label: '服务器' }, server),
       field({ label: '端口' }, port),

@@ -36,8 +36,6 @@ export interface ProfileRow {
   token_enc: string
   enabled: number
   template_mode: 'full' | 'nodes'
-  default_target: string
-  name_template: string | null
   revision: number
   sort_order: number
   created_at: number
@@ -903,8 +901,6 @@ export interface ProfileInput {
   name: string
   enabled?: boolean
   template_mode?: 'full' | 'nodes'
-  default_target?: string
-  name_template?: string | null
   sort_order?: number
 }
 
@@ -914,8 +910,6 @@ export interface ProfileBundle {
   token: string
   enabled: boolean
   template_mode: string
-  default_target: string
-  name_template: string | null
   revision: number
   sort_order: number
   created_at: number
@@ -935,8 +929,6 @@ async function decryptProfile(ring: KeyRing, row: ProfileRow): Promise<ProfileBu
     token,
     enabled: row.enabled === 1,
     template_mode: row.template_mode,
-    default_target: row.default_target,
-    name_template: row.name_template,
     revision: row.revision,
     sort_order: row.sort_order,
     created_at: row.created_at,
@@ -960,9 +952,9 @@ export async function createProfile(env: Env, ring: KeyRing, input: ProfileInput
   const token = randomToken(24)
   const hash = await sha256Hex(token)
   const res = await env.DB.prepare(
-    `INSERT INTO profiles (name, token_hash, token_enc, enabled, template_mode, default_target, name_template,
+    `INSERT INTO profiles (name, token_hash, token_enc, enabled, template_mode,
        revision, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
   )
     .bind(
       input.name.trim(),
@@ -970,15 +962,12 @@ export async function createProfile(env: Env, ring: KeyRing, input: ProfileInput
       await seal(ring, token, tokenCtx(0)),
       input.enabled === false ? 0 : 1,
       input.template_mode ?? 'full',
-      input.default_target ?? 'mihomo',
-      input.name_template ?? null,
       input.sort_order ?? 0,
       now,
       now,
     )
     .run()
   const id = Number(res.meta?.last_row_id ?? 0)
-  // AAD 绑定主键，重新加密 token
   const tokenEnc = await seal(ring, token, tokenCtx(id))
   await env.DB.prepare('UPDATE profiles SET token_enc = ? WHERE id = ?')
     .bind(tokenEnc, id)
@@ -990,7 +979,7 @@ export async function updateProfile(env: Env, _ring: KeyRing, id: number, input:
   const now = Date.now()
   await env.DB.prepare(
     `UPDATE profiles
-        SET name = ?, enabled = ?, template_mode = ?, default_target = ?, name_template = ?,
+        SET name = ?, enabled = ?, template_mode = ?,
             revision = revision + 1, updated_at = ?
       WHERE id = ?`,
   )
@@ -998,8 +987,6 @@ export async function updateProfile(env: Env, _ring: KeyRing, id: number, input:
       input.name.trim(),
       input.enabled === false ? 0 : 1,
       input.template_mode ?? 'full',
-      input.default_target ?? 'mihomo',
-      input.name_template ?? null,
       now,
       id,
     )

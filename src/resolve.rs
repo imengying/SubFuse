@@ -2,7 +2,6 @@
 
 use crate::capability::{Target, check_support};
 use crate::ir::NodeIR;
-use crate::naming::render_template;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +12,6 @@ pub struct ProfileSpec {
     /// full | nodes
     pub mode: String,
     pub target: String,
-    pub name_template: Option<String>,
 }
 
 impl Default for ProfileSpec {
@@ -22,7 +20,6 @@ impl Default for ProfileSpec {
             name: String::new(),
             mode: "full".into(),
             target: "mihomo".into(),
-            name_template: None,
         }
     }
 }
@@ -222,17 +219,13 @@ pub fn plan(req: &PlanRequest) -> PlanResponse {
         chosen.push((node, sel.name_override.clone()));
     }
 
-    // 命名：name_override > 模板 > 原名；然后确定性消歧
+    // 命名：name_override > 节点名；然后确定性消歧
     let mut base_names: Vec<(String, String)> = Vec::new();
-    for (idx, (node, override_name)) in chosen.iter().enumerate() {
+    for (node, override_name) in chosen.iter() {
         let base = if let Some(o) = override_name
             && !o.trim().is_empty()
         {
             o.trim().to_string()
-        } else if let Some(tpl) = req.profile.name_template.as_deref()
-            && !tpl.trim().is_empty()
-        {
-            render_template(tpl, &node.ir, &node.source_name, idx + 1)
         } else {
             node.ir.name.clone()
         };
@@ -540,37 +533,17 @@ mod tests {
     }
 
     #[test]
-    fn name_override_wins_over_template() {
-        let profile = ProfileSpec {
-            name_template: Some("{protocol}-{index}".into()),
-            ..Default::default()
-        };
+    fn name_override_wins_over_original_name() {
         let mut s = sel("k1", 0);
         s.name_override = Some("自定义".into());
         let req = PlanRequest {
-            profile,
+            profile: ProfileSpec::default(),
             nodes: vec![node("k1", "A", "vless")],
             selections: vec![s],
             groups: vec![],
         };
         let p = plan(&req);
         assert_eq!(p.nodes[0].name, "自定义");
-    }
-
-    #[test]
-    fn template_applied_when_no_override() {
-        let profile = ProfileSpec {
-            name_template: Some("{protocol}-{index:2}".into()),
-            ..Default::default()
-        };
-        let req = PlanRequest {
-            profile,
-            nodes: vec![node("k1", "A", "vless")],
-            selections: vec![sel("k1", 0)],
-            groups: vec![],
-        };
-        let p = plan(&req);
-        assert_eq!(p.nodes[0].name, "vless-01");
     }
 
     #[test]

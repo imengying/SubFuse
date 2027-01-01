@@ -1,114 +1,111 @@
 /*
- * SubFuse 主题令牌（吸收 SubBoost-Worker-Lite 双主题设计系统）
+ * SubFuse 主题令牌（精致深浅双主题：深邃曜石靛蓝 × 清透冰川皇家蓝）
  * ============================================================================
- * - 深浅两套主题块必须同时定义同名令牌，缺一不可（unit-web.test.ts 会校验）。
- * - 组件只用语义令牌，不写死颜色/字号。
+ * - 深浅两套主题块必须定义完全同名令牌（unit-web.test.ts 校验）。
  * - 前景刻度只留 6 档：fg / fg-80 / fg-70 / fg-60 / fg-45 / fg-35。
- * - 状态提示（warning / danger / success）成组：fg + bg + border。
  */
 
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
 
-  --page: #0a0a0a;
-  --page-alt: #0a0a0f;
-  --foreground: #ededed;
-  --page-glow: radial-gradient(ellipse at top, rgba(99, 102, 241, 0.16) 0%, transparent 52%);
+  --page: #090b10;
+  --page-alt: #0b0e16;
+  --foreground: #f1f5f9;
+  --page-glow: radial-gradient(ellipse 80% 45% at 50% -10%, rgba(99, 102, 241, 0.16) 0%, transparent 65%);
   --page-pattern: none;
 
-  --surface: #141414;
-  --surface-subtle: color-mix(in oklab, #fff 4%, transparent);
-  --surface-raised: #1a1a1a;
-  --surface-popover: color-mix(in oklab, oklch(14.1% 0.005 285.823) 96%, transparent);
-  --card-border: color-mix(in oklab, #fff 12%, transparent);
-  --card-border-hover: color-mix(in oklab, var(--color-primary-500) 40%, transparent);
-  --card-highlight: inset 0 1px 0 color-mix(in oklab, #fff 7%, transparent);
-  --surface-shadow: var(--card-highlight), 0 1px 2px color-mix(in oklab, #000 45%, transparent),
-    0 12px 32px -12px color-mix(in oklab, #000 65%, transparent);
-  --card-shadow-hover: var(--card-highlight), 0 2px 4px color-mix(in oklab, #000 45%, transparent),
-    0 20px 44px -14px color-mix(in oklab, #000 75%, transparent);
-  --popover-shadow: 0 25px 50px -12px color-mix(in oklab, #000 50%, transparent);
-  --glow-primary: color-mix(in oklab, var(--color-primary-500) 20%, transparent);
-  --glow-warning: color-mix(in oklab, var(--color-amber-500) 20%, transparent);
+  --surface: #11141c;
+  --surface-subtle: rgba(255, 255, 255, 0.035);
+  --surface-raised: #171b26;
+  --surface-popover: rgba(19, 23, 34, 0.98);
+  --card-border: rgba(255, 255, 255, 0.09);
+  --card-border-hover: color-mix(in oklab, #818cf8 42%, rgba(255, 255, 255, 0.12));
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --surface-shadow: var(--card-highlight), 0 1px 2px rgba(0, 0, 0, 0.45),
+    0 12px 32px -12px rgba(0, 0, 0, 0.65);
+  --card-shadow-hover: var(--card-highlight), 0 2px 4px rgba(0, 0, 0, 0.45),
+    0 20px 44px -14px rgba(0, 0, 0, 0.75);
+  --popover-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.65);
+  --glow-primary: color-mix(in oklab, #6366f1 18%, transparent);
+  --glow-warning: color-mix(in oklab, #f59e0b 18%, transparent);
 
-  /* 页头与移动端底栏：纯实心，不含 alpha */
-  --header-bg: #000000;
-  --overlay: color-mix(in oklab, #000 72%, transparent);
+  /* 页头与移动端底栏：实心同色系，避免纯黑断层 */
+  --header-bg: #090b10;
+  --overlay: rgba(5, 7, 12, 0.72);
 
-  --ink: #fff;
-  --shade: #000;
-  --fg: #fff;
-  --fg-80: color-mix(in oklab, #fff 80%, transparent);
-  --fg-70: color-mix(in oklab, #fff 70%, transparent);
-  --fg-60: color-mix(in oklab, #fff 60%, transparent);
-  --fg-45: color-mix(in oklab, #fff 45%, transparent);
-  --fg-35: color-mix(in oklab, #fff 35%, transparent);
-  --border-default: rgba(255, 255, 255, 0.1);
-  --selection-bg: color-mix(in oklab, var(--color-indigo-500) 30%, transparent);
-  --scrollbar-track: #0a0a0a;
-  --scrollbar-thumb: #262626;
-  --scrollbar-thumb-hover: #737373;
-  --focus-ring: color-mix(in oklab, var(--color-indigo-500) 50%, transparent);
-  --code-panel-bg: #0b0d14;
-  --code-panel-border: color-mix(in oklab, #fff 10%, transparent);
+  --ink: #e2e8f0;
+  --shade: #000000;
+  --fg: #f8fafc;
+  --fg-80: rgba(241, 245, 249, 0.84);
+  --fg-70: rgba(226, 232, 240, 0.74);
+  --fg-60: rgba(203, 213, 225, 0.64);
+  --fg-45: rgba(148, 163, 184, 0.72);
+  --fg-35: rgba(148, 163, 184, 0.48);
+  --border-default: rgba(255, 255, 255, 0.085);
+  --selection-bg: rgba(99, 102, 241, 0.32);
+  --scrollbar-track: #090b10;
+  --scrollbar-thumb: #252b3b;
+  --scrollbar-thumb-hover: #3b445e;
+  --focus-ring: rgba(129, 140, 248, 0.55);
+  --code-panel-bg: #0b0e16;
+  --code-panel-border: rgba(255, 255, 255, 0.09);
 
-  --warning-note-fg: color-mix(in oklab, var(--color-amber-200) 90%, transparent);
-  --warning-note-bg: color-mix(in oklab, var(--color-amber-500) 12%, transparent);
-  --warning-note-border: color-mix(in oklab, var(--color-amber-500) 32%, transparent);
-  --danger-note-fg: color-mix(in oklab, var(--color-red-200) 85%, transparent);
-  --danger-note-bg: color-mix(in oklab, var(--color-red-500) 12%, transparent);
-  --danger-note-border: color-mix(in oklab, var(--color-red-500) 32%, transparent);
-  --success-note-fg: color-mix(in oklab, var(--color-green-200) 90%, transparent);
-  --success-note-bg: color-mix(in oklab, var(--color-green-500) 12%, transparent);
-  --success-note-border: color-mix(in oklab, var(--color-green-500) 32%, transparent);
+  --warning-note-fg: #fcd34d;
+  --warning-note-bg: rgba(245, 158, 11, 0.11);
+  --warning-note-border: rgba(245, 158, 11, 0.3);
+  --danger-note-fg: #fca5a5;
+  --danger-note-bg: rgba(239, 68, 68, 0.11);
+  --danger-note-border: rgba(239, 68, 68, 0.32);
+  --success-note-fg: #6ee7b7;
+  --success-note-bg: rgba(16, 185, 129, 0.11);
+  --success-note-border: rgba(16, 185, 129, 0.3);
 
-  --bar-ok: var(--color-primary-500);
-  --bar-ok-accent: var(--color-indigo-400);
+  --bar-ok: #6366f1;
+  --bar-ok-accent: #38bdf8;
 
-  /* SubBoost 标志性按钮：深色下通透靛蓝填充 + 亮靛蓝描边 + 轻柔光晕 */
-  --btn-primary-bg: color-mix(in oklab, var(--color-primary-500) 20%, transparent);
-  --btn-primary-bg-hover: color-mix(in oklab, var(--color-primary-500) 30%, transparent);
-  --btn-primary-bg-active: color-mix(in oklab, var(--color-primary-500) 40%, transparent);
-  --btn-primary-border: color-mix(in oklab, var(--color-primary-500) 50%, transparent);
-  --btn-primary-border-hover: color-mix(in oklab, var(--color-primary-400) 70%, transparent);
-  --btn-primary-fg: #fff;
-  --btn-primary-shadow: 0 10px 15px -3px color-mix(in oklab, var(--color-primary-500) 12%, transparent),
-    0 4px 6px -4px color-mix(in oklab, var(--color-primary-500) 12%, transparent);
+  /* 主按钮：深邃靛蓝柔光描边，对比锐利 */
+  --btn-primary-bg: color-mix(in oklab, #6366f1 28%, #151929);
+  --btn-primary-bg-hover: color-mix(in oklab, #6366f1 38%, #181d30);
+  --btn-primary-bg-active: color-mix(in oklab, #6366f1 48%, #181d30);
+  --btn-primary-border: rgba(129, 140, 248, 0.55);
+  --btn-primary-border-hover: rgba(165, 180, 252, 0.78);
+  --btn-primary-fg: #ffffff;
+  --btn-primary-shadow: 0 8px 20px -6px rgba(99, 102, 241, 0.28);
 
-  --btn-danger-bg: color-mix(in oklab, var(--color-red-500) 20%, transparent);
-  --btn-danger-bg-hover: color-mix(in oklab, var(--color-red-500) 30%, transparent);
-  --btn-danger-bg-active: color-mix(in oklab, var(--color-red-500) 40%, transparent);
-  --btn-danger-border: color-mix(in oklab, var(--color-red-500) 50%, transparent);
-  --btn-danger-border-hover: color-mix(in oklab, var(--color-red-400) 70%, transparent);
-  --btn-danger-fg: #fff;
+  --btn-danger-bg: rgba(239, 68, 68, 0.14);
+  --btn-danger-bg-hover: rgba(239, 68, 68, 0.24);
+  --btn-danger-bg-active: rgba(239, 68, 68, 0.34);
+  --btn-danger-border: rgba(248, 113, 113, 0.42);
+  --btn-danger-border-hover: rgba(248, 113, 113, 0.68);
+  --btn-danger-fg: #fecaca;
 
-  --btn-outline-bg: color-mix(in oklab, #fff 5%, transparent);
-  --btn-outline-bg-hover: color-mix(in oklab, #fff 10%, transparent);
-  --btn-outline-bg-active: color-mix(in oklab, #fff 15%, transparent);
-  --btn-outline-border: color-mix(in oklab, #fff 14%, transparent);
-  --btn-outline-fg: color-mix(in oklab, #fff 78%, transparent);
-  --btn-outline-fg-hover: #fff;
+  --btn-outline-bg: rgba(255, 255, 255, 0.04);
+  --btn-outline-bg-hover: rgba(255, 255, 255, 0.085);
+  --btn-outline-bg-active: rgba(255, 255, 255, 0.13);
+  --btn-outline-border: rgba(255, 255, 255, 0.12);
+  --btn-outline-fg: rgba(241, 245, 249, 0.8);
+  --btn-outline-fg-hover: #ffffff;
   --btn-outline-shadow: 0 0 #0000;
 
-  --field-bg: color-mix(in oklab, #fff 5%, transparent);
-  --field-border: color-mix(in oklab, #fff 12%, transparent);
-  --selected-bg: color-mix(in oklab, var(--color-primary-500) 20%, transparent);
-  --selected-border: color-mix(in oklab, var(--color-primary-500) 50%, transparent);
-  --selected-fg: #fff;
+  --field-bg: rgba(255, 255, 255, 0.04);
+  --field-border: rgba(255, 255, 255, 0.11);
+  --selected-bg: rgba(99, 102, 241, 0.2);
+  --selected-border: rgba(129, 140, 248, 0.5);
+  --selected-fg: #ffffff;
 
-  --seg-track-bg: color-mix(in oklab, #fff 4%, transparent);
-  --seg-track-border: color-mix(in oklab, #fff 10%, transparent);
-  --seg-active-bg: color-mix(in oklab, var(--color-primary-500) 42%, var(--surface-raised));
-  --seg-active-border: color-mix(in oklab, var(--color-primary-500) 55%, transparent);
-  --seg-active-fg: #fff;
-  --seg-active-shadow: inset 0 1px 0 color-mix(in oklab, #fff 12%, transparent),
-    0 8px 24px -10px color-mix(in oklab, var(--color-primary-500) 65%, transparent);
+  --seg-track-bg: rgba(255, 255, 255, 0.035);
+  --seg-track-border: rgba(255, 255, 255, 0.09);
+  --seg-active-bg: color-mix(in oklab, #6366f1 38%, #181d2c);
+  --seg-active-border: rgba(129, 140, 248, 0.5);
+  --seg-active-fg: #ffffff;
+  --seg-active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 8px 22px -10px rgba(99, 102, 241, 0.6);
 
-  --switch-on-bg: color-mix(in oklab, var(--color-primary-500) 65%, transparent);
-  --switch-on-border: color-mix(in oklab, var(--color-primary-500) 55%, transparent);
-  --switch-off-bg: color-mix(in oklab, #fff 20%, transparent);
-  --switch-off-border: color-mix(in oklab, #fff 20%, transparent);
+  --switch-on-bg: #6366f1;
+  --switch-on-border: #818cf8;
+  --switch-off-bg: rgba(255, 255, 255, 0.18);
+  --switch-off-border: rgba(255, 255, 255, 0.18);
 
   --color-primary: #6366f1;
   --color-primary-300: #a5b4fc;
@@ -118,117 +115,117 @@
   --color-primary-700: #4338ca;
   --color-primary-800: #3730a3;
 
-  --color-indigo-300: oklch(78.5% 0.115 274.713);
-  --color-indigo-400: oklch(67.3% 0.182 276.935);
-  --color-indigo-500: oklch(58.5% 0.233 277.117);
+  --color-indigo-300: #a5b4fc;
+  --color-indigo-400: #818cf8;
+  --color-indigo-500: #6366f1;
 
-  --color-amber-200: oklch(92.4% 0.12 95.746);
-  --color-amber-300: oklch(87.9% 0.169 91.605);
-  --color-amber-400: oklch(82.8% 0.189 84.429);
-  --color-amber-500: oklch(76.9% 0.188 70.08);
+  --color-amber-200: #fde68a;
+  --color-amber-300: #fcd34d;
+  --color-amber-400: #fbbf24;
+  --color-amber-500: #f59e0b;
 
-  --color-red-200: oklch(88.5% 0.062 18.334);
-  --color-red-400: oklch(70.4% 0.191 22.216);
-  --color-red-500: oklch(63.7% 0.237 25.331);
+  --color-red-200: #fecaca;
+  --color-red-400: #f87171;
+  --color-red-500: #ef4444;
 
-  --color-green-200: oklch(92.5% 0.084 155.995);
-  --color-green-400: oklch(79.2% 0.209 151.711);
-  --color-green-500: oklch(72.3% 0.219 149.579);
+  --color-green-200: #a7f3d0;
+  --color-green-400: #34d399;
+  --color-green-500: #10b981;
 
-  --color-sky-100: oklch(95.1% 0.026 236.824);
-  --color-sky-300: oklch(82.8% 0.111 230.318);
-  --color-emerald-100: oklch(95% 0.052 163.051);
+  --color-sky-100: #e0f2fe;
+  --color-sky-300: #7dd3fc;
+  --color-emerald-100: #d1fae5;
 
-  --proto-blue: oklch(62% 0.19 260);
-  --proto-blue-fg: oklch(88% 0.06 260);
-  --proto-purple: oklch(60% 0.22 300);
-  --proto-purple-fg: oklch(88% 0.08 300);
-  --proto-emerald: oklch(62% 0.14 160);
-  --proto-emerald-fg: oklch(88% 0.07 160);
-  --proto-red: oklch(60% 0.2 25);
-  --proto-red-fg: oklch(88% 0.06 25);
-  --proto-teal: oklch(62% 0.12 190);
-  --proto-teal-fg: oklch(88% 0.07 190);
-  --proto-orange: oklch(66% 0.17 60);
-  --proto-orange-fg: oklch(90% 0.08 70);
-  --proto-cyan: oklch(64% 0.13 210);
-  --proto-cyan-fg: oklch(88% 0.07 210);
-  --proto-slate: oklch(62% 0.03 250);
-  --proto-slate-fg: oklch(88% 0.02 250);
-  --proto-amber: oklch(72% 0.17 80);
-  --proto-amber-fg: oklch(90% 0.09 85);
-  --proto-pink: oklch(64% 0.2 350);
-  --proto-pink-fg: oklch(88% 0.08 350);
-  --proto-violet: oklch(60% 0.22 290);
-  --proto-violet-fg: oklch(88% 0.08 290);
+  --proto-blue: #60a5fa;
+  --proto-blue-fg: #bfdbfe;
+  --proto-purple: #c084fc;
+  --proto-purple-fg: #e9d5ff;
+  --proto-emerald: #34d399;
+  --proto-emerald-fg: #a7f3d0;
+  --proto-red: #fb7185;
+  --proto-red-fg: #fecdd3;
+  --proto-teal: #2dd4bf;
+  --proto-teal-fg: #99f6e4;
+  --proto-orange: #fb923c;
+  --proto-orange-fg: #fed7aa;
+  --proto-cyan: #22d3ee;
+  --proto-cyan-fg: #a5f3fc;
+  --proto-slate: #94a3b8;
+  --proto-slate-fg: #cbd5e1;
+  --proto-amber: #fbbf24;
+  --proto-amber-fg: #fde68a;
+  --proto-pink: #f472b6;
+  --proto-pink-fg: #fbcfe8;
+  --proto-violet: #a78bfa;
+  --proto-violet-fg: #ddd6fe;
 }
 
 [data-theme='light'] {
   color-scheme: light;
 
-  --page: #eef2f8;
-  --page-alt: #eef2f8;
+  --page: #f3f6fb;
+  --page-alt: #f3f6fb;
   --foreground: #0f172a;
-  --page-glow: radial-gradient(640px 240px at 46% 0%, rgba(37, 99, 235, 0.14), transparent 72%),
-    radial-gradient(460px 220px at 62% 6%, rgba(16, 185, 129, 0.1), transparent 70%);
-  --page-pattern: radial-gradient(rgba(37, 99, 235, 0.14) 1px, transparent 1.3px);
+  --page-glow: radial-gradient(680px 260px at 48% -5%, rgba(37, 99, 235, 0.11), transparent 72%),
+    radial-gradient(460px 220px at 66% 4%, rgba(14, 165, 233, 0.08), transparent 70%);
+  --page-pattern: radial-gradient(rgba(37, 99, 235, 0.1) 1px, transparent 1.25px);
 
   --surface: #ffffff;
-  --surface-subtle: color-mix(in oklab, #1e3a6e 3.5%, #ffffff);
+  --surface-subtle: #f8fafd;
   --surface-raised: #ffffff;
-  --surface-popover: rgba(255, 255, 255, 0.98);
-  --card-border: #d3dce9;
-  --card-border-hover: color-mix(in oklab, #2563eb 38%, #d3dce9);
-  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --surface-shadow: var(--card-highlight), 0 1px 2px rgba(15, 23, 42, 0.06),
-    0 6px 14px -8px rgba(15, 23, 42, 0.12), 0 18px 40px -20px rgba(15, 23, 42, 0.22);
-  --card-shadow-hover: var(--card-highlight), 0 2px 4px rgba(15, 23, 42, 0.08),
-    0 10px 22px -12px rgba(15, 23, 42, 0.16), 0 28px 56px -24px rgba(37, 99, 235, 0.3);
-  --popover-shadow: 0 20px 40px -16px rgba(15, 23, 42, 0.28);
-  --glow-primary: color-mix(in oklab, var(--color-primary-500) 14%, transparent);
-  --glow-warning: color-mix(in oklab, var(--color-amber-500) 24%, transparent);
+  --surface-popover: rgba(255, 255, 255, 0.99);
+  --card-border: #dde4f0;
+  --card-border-hover: #b4c8e8;
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --surface-shadow: var(--card-highlight), 0 1px 2px rgba(15, 23, 42, 0.04),
+    0 8px 24px -14px rgba(15, 23, 42, 0.14);
+  --card-shadow-hover: var(--card-highlight), 0 2px 4px rgba(15, 23, 42, 0.06),
+    0 16px 36px -18px rgba(37, 99, 235, 0.2);
+  --popover-shadow: 0 24px 48px -16px rgba(15, 23, 42, 0.22);
+  --glow-primary: rgba(37, 99, 235, 0.1);
+  --glow-warning: rgba(217, 119, 6, 0.16);
 
   --header-bg: #ffffff;
-  --overlay: rgba(15, 23, 42, 0.35);
+  --overlay: rgba(15, 23, 42, 0.36);
 
   --ink: #1e3a6e;
-  --shade: #fff;
+  --shade: #ffffff;
   --fg: #0f172a;
   --fg-80: #1e293b;
   --fg-70: #334155;
   --fg-60: #475569;
-  --fg-45: #536379;
-  --fg-35: #536379;
-  --border-default: color-mix(in oklab, #1e3a6e 10%, transparent);
-  --selection-bg: rgba(37, 99, 235, 0.18);
-  --scrollbar-track: #eef2f8;
+  --fg-45: #64748b;
+  --fg-35: #94a3b8;
+  --border-default: #e6ecf5;
+  --selection-bg: rgba(37, 99, 235, 0.16);
+  --scrollbar-track: #f3f6fb;
   --scrollbar-thumb: #cbd5e1;
   --scrollbar-thumb-hover: #94a3b8;
-  --focus-ring: #1d4ed8;
-  --code-panel-bg: #0b1220;
+  --focus-ring: rgba(37, 99, 235, 0.45);
+  --code-panel-bg: #0f172a;
   --code-panel-border: #1e293b;
 
   --warning-note-fg: #92400e;
-  --warning-note-bg: color-mix(in oklab, var(--color-amber-500) 14%, transparent);
-  --warning-note-border: color-mix(in oklab, var(--color-amber-500) 42%, transparent);
-  --danger-note-fg: #991b1b;
-  --danger-note-bg: color-mix(in oklab, var(--color-red-500) 10%, transparent);
-  --danger-note-border: color-mix(in oklab, var(--color-red-500) 38%, transparent);
-  --success-note-fg: #166534;
-  --success-note-bg: color-mix(in oklab, var(--color-green-500) 12%, transparent);
-  --success-note-border: color-mix(in oklab, var(--color-green-500) 40%, transparent);
+  --warning-note-bg: #fffbeb;
+  --warning-note-border: #fde68a;
+  --danger-note-fg: #b91c1c;
+  --danger-note-bg: #fef2f2;
+  --danger-note-border: #fecaca;
+  --success-note-fg: #047857;
+  --success-note-bg: #ecfdf5;
+  --success-note-border: #a7f3d0;
 
-  --bar-ok: var(--color-primary-600);
-  --bar-ok-accent: var(--color-indigo-500);
+  --bar-ok: #2563eb;
+  --bar-ok-accent: #0ea5e9;
 
-  /* SubBoost 浅色标志性主按钮：干净白底 + 品牌蓝描边 + 品牌蓝文字 */
-  --btn-primary-bg: #ffffff;
-  --btn-primary-bg-hover: #f4f6fa;
-  --btn-primary-bg-active: #e6edfb;
+  /* 浅色主按钮：实色皇家蓝，层级清晰明快 */
+  --btn-primary-bg: #2563eb;
+  --btn-primary-bg-hover: #1d4ed8;
+  --btn-primary-bg-active: #1e40af;
   --btn-primary-border: #2563eb;
   --btn-primary-border-hover: #1d4ed8;
-  --btn-primary-fg: #2563eb;
-  --btn-primary-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --btn-primary-fg: #ffffff;
+  --btn-primary-shadow: 0 6px 16px -6px rgba(37, 99, 235, 0.45);
 
   --btn-danger-bg: #fef2f2;
   --btn-danger-bg-hover: #fee2e2;
@@ -238,83 +235,83 @@
   --btn-danger-fg: #b91c1c;
 
   --btn-outline-bg: #ffffff;
-  --btn-outline-bg-hover: #f4f6fa;
-  --btn-outline-bg-active: #e9edf4;
-  --btn-outline-border: #d5ddea;
+  --btn-outline-bg-hover: #f8fafd;
+  --btn-outline-bg-active: #eef2f8;
+  --btn-outline-border: #d5dfed;
   --btn-outline-fg: #334155;
   --btn-outline-fg-hover: #0f172a;
-  --btn-outline-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --btn-outline-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 
   --field-bg: #ffffff;
-  --field-border: #d5ddea;
+  --field-border: #d5dfed;
   --selected-bg: rgba(37, 99, 235, 0.08);
   --selected-border: #2563eb;
   --selected-fg: #1d4ed8;
 
   --seg-track-bg: #eef2f8;
-  --seg-track-border: #e3e8f2;
-  --seg-active-bg: color-mix(in oklab, var(--color-primary-500) 14%, #ffffff);
-  --seg-active-border: color-mix(in oklab, var(--color-primary-500) 30%, transparent);
-  --seg-active-fg: var(--color-primary-700);
-  --seg-active-shadow: 0 1px 3px rgba(15, 23, 42, 0.06),
-    0 6px 16px -8px color-mix(in oklab, var(--color-primary-500) 45%, transparent);
+  --seg-track-border: #e2e8f2;
+  --seg-active-bg: #ffffff;
+  --seg-active-border: rgba(37, 99, 235, 0.28);
+  --seg-active-fg: #1d4ed8;
+  --seg-active-shadow: 0 1px 3px rgba(15, 23, 42, 0.07),
+    0 6px 14px -8px rgba(37, 99, 235, 0.32);
 
   --switch-on-bg: #2563eb;
   --switch-on-border: #2563eb;
-  --switch-off-bg: #7b8aa0;
-  --switch-off-border: #7b8aa0;
+  --switch-off-bg: #94a3b8;
+  --switch-off-border: #94a3b8;
 
   --color-primary: #2563eb;
   --color-primary-300: #1d4ed8;
-  --color-primary-400: #1d4ed8;
+  --color-primary-400: #2563eb;
   --color-primary-500: #2563eb;
   --color-primary-600: #1d4ed8;
   --color-primary-700: #1d4ed8;
   --color-primary-800: #1e40af;
 
-  --color-indigo-300: #1d4ed8;
-  --color-indigo-400: #1d4ed8;
+  --color-indigo-300: #2563eb;
+  --color-indigo-400: #2563eb;
   --color-indigo-500: #2563eb;
 
-  --color-amber-200: oklch(47.3% 0.137 46.201);
-  --color-amber-300: oklch(55.5% 0.163 48.998);
-  --color-amber-400: oklch(55.5% 0.163 48.998);
-  --color-amber-500: oklch(66.9% 0.179 58.318);
+  --color-amber-200: #b45309;
+  --color-amber-300: #d97706;
+  --color-amber-400: #d97706;
+  --color-amber-500: #f59e0b;
 
-  --color-red-200: oklch(44.4% 0.177 26.899);
-  --color-red-400: oklch(50.5% 0.213 27.518);
-  --color-red-500: oklch(57.7% 0.245 27.325);
+  --color-red-200: #b91c1c;
+  --color-red-400: #dc2626;
+  --color-red-500: #ef4444;
 
-  --color-green-200: oklch(44.8% 0.119 151.328);
-  --color-green-400: oklch(52.7% 0.154 150.069);
-  --color-green-500: oklch(62.7% 0.194 149.214);
+  --color-green-200: #047857;
+  --color-green-400: #059669;
+  --color-green-500: #10b981;
 
-  --color-sky-100: oklch(44.3% 0.11 240.79);
-  --color-sky-300: oklch(50% 0.134 242.749);
-  --color-emerald-100: oklch(43.2% 0.095 166.913);
+  --color-sky-100: #0369a1;
+  --color-sky-300: #0284c7;
+  --color-emerald-100: #047857;
 
-  --proto-blue: oklch(50% 0.18 260);
-  --proto-blue-fg: oklch(40% 0.16 260);
-  --proto-purple: oklch(48% 0.2 300);
-  --proto-purple-fg: oklch(38% 0.17 300);
-  --proto-emerald: oklch(52% 0.13 160);
-  --proto-emerald-fg: oklch(38% 0.1 160);
-  --proto-red: oklch(52% 0.19 25);
-  --proto-red-fg: oklch(40% 0.16 25);
-  --proto-teal: oklch(50% 0.11 190);
-  --proto-teal-fg: oklch(38% 0.09 190);
-  --proto-orange: oklch(58% 0.16 60);
-  --proto-orange-fg: oklch(42% 0.13 60);
-  --proto-cyan: oklch(52% 0.12 215);
-  --proto-cyan-fg: oklch(40% 0.1 215);
-  --proto-slate: oklch(50% 0.03 250);
-  --proto-slate-fg: oklch(40% 0.02 250);
-  --proto-amber: oklch(58% 0.14 80);
-  --proto-amber-fg: oklch(42% 0.12 80);
-  --proto-pink: oklch(52% 0.18 350);
-  --proto-pink-fg: oklch(40% 0.15 350);
-  --proto-violet: oklch(50% 0.2 290);
-  --proto-violet-fg: oklch(40% 0.17 290);
+  --proto-blue: #2563eb;
+  --proto-blue-fg: #1d4ed8;
+  --proto-purple: #9333ea;
+  --proto-purple-fg: #7e22ce;
+  --proto-emerald: #059669;
+  --proto-emerald-fg: #047857;
+  --proto-red: #e11d48;
+  --proto-red-fg: #be123c;
+  --proto-teal: #0d9488;
+  --proto-teal-fg: #0f766e;
+  --proto-orange: #ea580c;
+  --proto-orange-fg: #c2410c;
+  --proto-cyan: #0891b2;
+  --proto-cyan-fg: #0e7490;
+  --proto-slate: #64748b;
+  --proto-slate-fg: #475569;
+  --proto-amber: #d97706;
+  --proto-amber-fg: #b45309;
+  --proto-pink: #db2777;
+  --proto-pink-fg: #be185d;
+  --proto-violet: #7c3aed;
+  --proto-violet-fg: #6d28d9;
 }
 
 /* 主题切换图标：两套都渲染，CSS 只显示匹配当前主题的那个 */

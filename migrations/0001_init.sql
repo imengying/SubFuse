@@ -106,9 +106,6 @@ CREATE TABLE profiles (
   enabled           INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
   template_mode     TEXT    NOT NULL DEFAULT 'full'
     CHECK (template_mode IN ('full', 'nodes')),
-  default_target    TEXT    NOT NULL DEFAULT 'mihomo'
-    CHECK (default_target IN ('mihomo', 'singbox', 'uri', 'surge', 'loon')),
-  name_template     TEXT,
   revision          INTEGER NOT NULL DEFAULT 1,
   sort_order        INTEGER NOT NULL DEFAULT 0,
   created_at        INTEGER NOT NULL,

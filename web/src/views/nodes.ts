@@ -262,7 +262,7 @@ export function renderNodes(
 
     openDialog({
       title: '导入节点',
-      description: '支持分享链接（vless/vmess/trojan/ss/hy2 等）与 Clash YAML。会合并进所选源。',
+      description: '支持分享链接、Base64 与 Clash YAML（增量合并）。',
       content: el(
         'div',
         { class: 'stack' },
@@ -336,7 +336,7 @@ export function renderNodes(
   return el(
     'div',
     { class: 'stack' },
-    card('节点池', el('div', { class: 'stack' }, toolbar, listHost), '按源与状态筛选；批量操作会先预览级联影响面。', {
+    card('节点池', el('div', { class: 'stack' }, toolbar, listHost), '筛选、编辑与批量清理', {
       action: importButton,
     }),
   )

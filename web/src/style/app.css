@@ -348,6 +348,8 @@ body::before {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  width: fit-content;
+  justify-self: start;
   cursor: pointer;
   user-select: none;
 }
@@ -852,17 +854,16 @@ body::before {
   animation: fadeIn 0.18s ease-out backwards;
 }
 .dialog {
-  width: min(520px, 100%);
-  max-height: min(80dvh, 720px);
+  width: min(500px, 100%);
+  max-height: min(84dvh, 760px);
   overflow-y: auto;
-  /* 固定滚动条占位，避免内容跨过 max-height 时宽度跳变 */
-  scrollbar-gutter: stable;
-  padding: 18px;
-  border-radius: 16px;
+  padding: 20px 22px;
+  border-radius: 18px;
   border: 1px solid var(--card-border);
   background: var(--surface-raised);
   box-shadow: var(--popover-shadow);
   animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  scrollbar-width: thin;
 }
 .dialog-title {
   margin: 0 0 4px;
@@ -1938,4 +1939,71 @@ body::before {
 .bottom-nav-badge[hidden],
 .preview-body [hidden] {
   display: none !important;
+}
+
+/* 设置页 Turnstile 开关与清除私钥同行 */
+.settings-turnstile-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+/* 二维码分享弹窗：紧凑居中、零滚动条 */
+.dialog.dialog-qr {
+  width: min(388px, 100%);
+  max-height: none;
+  overflow: visible;
+  padding: 18px 20px 20px;
+}
+.dialog.dialog-qr .dialog-head {
+  margin-bottom: 14px;
+}
+.qr-modal-body {
+  display: grid;
+  gap: 12px;
+}
+.dialog.dialog-qr .qr-stage {
+  padding: 18px;
+  border-radius: 14px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-subtle);
+}
+.dialog.dialog-qr .qr-frame {
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: #ffffff;
+  box-shadow: 0 6px 20px -8px rgba(0, 0, 0, 0.28);
+}
+.dialog.dialog-qr .qr-host {
+  width: 192px;
+  height: 192px;
+}
+.qr-link-box {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-subtle);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg-70);
+  text-align: center;
+  user-select: all;
+}
+.qr-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--fg-45);
+  text-align: center;
+}
+.dialog.dialog-qr .qr-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 2px;
+}
+.dialog.dialog-qr .qr-actions .btn {
+  padding: 6px 10px;
+  font-size: 12px;
 }
