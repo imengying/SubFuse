@@ -2,7 +2,7 @@
 export interface Env {
   DB: D1Database
   ASSETS: Fetcher
-  /** 32 字节主密钥（64 hex 或 32B base64），支持逗号分隔多把轮换 */
+  /** 32 字节主密钥（openssl rand -hex 32 生成的 64 位十六进制字符） */
   MASTER_KEY?: string
   ADMIN_USERNAME?: string
   ADMIN_PASSWORD?: string

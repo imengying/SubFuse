@@ -3,7 +3,7 @@
  * 恒定时间比较；登录失败走独立限流（每 IP 5 次/分钟）。
  */
 import { ApiError, type Env } from './env'
-import { hmacHex, parseMasterKeys, randomToken, timingSafeEqual } from './crypto'
+import { hmacHex, parseMasterKey, randomToken, timingSafeEqual } from './crypto'
 import { clientIp, clientUa, json } from './http'
 import { AUTH_POLICY, consumeRateLimit } from './rate-limit'
 import { turnstileGate, turnstileSiteKey, verifyTurnstile } from './turnstile'
@@ -63,8 +63,8 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
     throw new ApiError(401, 'UNAUTHORIZED', '用户名或密码错误')
   }
 
-  const ring = parseMasterKeys(env.MASTER_KEY)
-  if (ring.keys.length === 0) {
+  const masterKey = parseMasterKey(env.MASTER_KEY)
+  if (!masterKey) {
     throw new ApiError(503, 'CONFIGURATION_ERROR', 'MASTER_KEY 未配置')
   }
   const sid = randomToken(24)
@@ -75,7 +75,7 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
   )
     .bind(sid, ip, clientUa(request), now, now, expiresAt)
     .run()
-  const signature = await hmacHex(ring, 'session', sid)
+  const signature = await hmacHex(masterKey, 'session', sid)
   const cookieValue = `${sid}.${signature}`
   const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : ''
   return json(
@@ -102,8 +102,8 @@ export async function requireAdmin(request: Request, env: Env): Promise<string> 
   if (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD) {
     throw new ApiError(503, 'CONFIGURATION_ERROR', '管理员凭据未配置')
   }
-  const ring = parseMasterKeys(env.MASTER_KEY)
-  if (ring.keys.length === 0) throw new ApiError(503, 'CONFIGURATION_ERROR', 'MASTER_KEY 未配置')
+  const masterKey = parseMasterKey(env.MASTER_KEY)
+  if (!masterKey) throw new ApiError(503, 'CONFIGURATION_ERROR', 'MASTER_KEY 未配置')
 
   const sid = await verifySession(request, env)
   if (sid) return sid
@@ -115,9 +115,9 @@ async function verifySession(request: Request, env: Env): Promise<string | null>
   if (!raw) return null
   const [sid, signature] = raw.split('.')
   if (!sid || !signature) return null
-  const ring = parseMasterKeys(env.MASTER_KEY)
-  if (ring.keys.length === 0) return null
-  const expected = await hmacHex(ring, 'session', sid)
+  const masterKey = parseMasterKey(env.MASTER_KEY)
+  if (!masterKey) return null
+  const expected = await hmacHex(masterKey, 'session', sid)
   if (!(await timingSafeEqual(signature, expected))) return null
 
   const row = await env.DB.prepare(

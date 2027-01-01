@@ -50,7 +50,7 @@ bun run dev
 
 | 变量 | 说明 |
 | --- | --- |
-| `MASTER_KEY` | 32 字节主密钥（64 hex 或 32B base64），支持逗号分隔多把轮换 |
+| `MASTER_KEY` | 32 字节主密钥（`openssl rand -hex 32` 生成的 64 位十六进制字符） |
 | `ADMIN_USERNAME` | 管理端登录用户名 |
 | `ADMIN_PASSWORD` | 管理端登录密码 |
 

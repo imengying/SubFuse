@@ -15,7 +15,7 @@ import { handleApi } from './api'
 import { handleSubscription, type SubParams } from './subscription/sub'
 import { runScheduledRefresh } from './cron'
 import { withSecurityHeaders, clientIp } from './http'
-import { parseMasterKeys } from './crypto'
+import { parseMasterKey } from './crypto'
 import { getProfileByToken, resolveAppName } from './db'
 import { SUB_CREDENTIAL_POLICY, SUB_IP_POLICY, consumeRateLimit } from './rate-limit'
 import { shortHash } from './cache'
@@ -105,9 +105,9 @@ async function routeImport(request: Request, env: Env, url: URL): Promise<Respon
   if (!targetId) {
     return new Response('缺少或无效的 target 参数', { status: 400, headers: { 'x-robots-tag': 'noindex' } })
   }
-  const ring = parseMasterKeys(env.MASTER_KEY)
-  if (ring.keys.length === 0) return new Response('MASTER_KEY 未配置', { status: 503 })
-  const found = await getProfileByToken(env, ring, token)
+  const masterKey = parseMasterKey(env.MASTER_KEY)
+  if (!masterKey) return new Response('MASTER_KEY 未配置', { status: 503 })
+  const found = await getProfileByToken(env, masterKey, token)
   if (!found) return new Response('订阅不存在', { status: 404, headers: { 'x-robots-tag': 'noindex' } })
   const { row, bundle } = found
   if (row.enabled !== 1) return new Response('订阅已停用', { status: 403, headers: { 'x-robots-tag': 'noindex' } })

@@ -4,7 +4,13 @@
  */
 import { ApiError, type Env } from './env'
 import { handleLogin, handleLogout, requireAdmin } from './auth'
-import { parseMasterKeys } from './crypto'
+import { parseMasterKey, type MasterKey } from './crypto'
+
+function requireMasterKey(env: Env, message = 'MASTER_KEY 未配置'): MasterKey {
+  const key = parseMasterKey(env.MASTER_KEY)
+  if (!key) throw new ApiError(503, 'CONFIGURATION_ERROR', message)
+  return key
+}
 import { clientIp, errorResponse, json, readJson } from './http'
 import { pregenerateAll, pregenerateProfiles } from './pregenerate'
 import { buildRender } from './subscription/build'
@@ -108,7 +114,7 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
     if (path.startsWith('/api/node-groups/') && request.method === 'DELETE') return await delNodeGroupApi(env, path)
 
     if (path === '/api/profiles' && request.method === 'GET') {
-      return json({ profiles: await listProfiles(env, parseMasterKeys(env.MASTER_KEY)) })
+      return json({ profiles: await listProfiles(env, requireMasterKey(env)) })
     }
     if (path === '/api/profiles' && request.method === 'POST') return await postProfile(request, env)
     if (path.startsWith('/api/profiles/') && path.endsWith('/reset-token') && request.method === 'POST') {
@@ -188,10 +194,11 @@ async function putSettings(request: Request, env: Env): Promise<Response> {
       settingStatement(env, SETTING_TURNSTILE_ENABLED, enabled ? '1' : null),
       settingStatement(env, SETTING_TURNSTILE_SITE_KEY, siteKey),
     )
-    if (t.clear_secret || newSecret) {
-      const ring = parseMasterKeys(env.MASTER_KEY)
-      if (!t.clear_secret && !ring.keys.length) throw new ApiError(503, 'CONFIGURATION_ERROR', 'MASTER_KEY 未配置，无法保存私钥')
-      statements.push(await secretSettingStatement(env, ring, SETTING_TURNSTILE_SECRET_KEY, t.clear_secret ? null : newSecret))
+    if (t.clear_secret) {
+      statements.push(settingStatement(env, SETTING_TURNSTILE_SECRET_KEY, null, true))
+    } else if (newSecret) {
+      const masterKey = requireMasterKey(env, 'MASTER_KEY 未配置，无法保存私钥')
+      statements.push(await secretSettingStatement(env, masterKey, SETTING_TURNSTILE_SECRET_KEY, newSecret))
     }
   }
   if (statements.length) await env.DB.batch(statements)
@@ -199,10 +206,10 @@ async function putSettings(request: Request, env: Env): Promise<Response> {
 }
 
 async function getState(env: Env, request: Request): Promise<Response> {
-  const ring = parseMasterKeys(env.MASTER_KEY)
+  const masterKey = requireMasterKey(env)
   const [sources, profiles, nodeGroups, appName, siteKey] = await Promise.all([
     listSources(env),
-    listProfiles(env, ring),
+    listProfiles(env, masterKey),
     listNodeGroups(env),
     resolveAppName(env),
     turnstileSiteKey(env),
@@ -213,7 +220,7 @@ async function getState(env: Env, request: Request): Promise<Response> {
     nodeGroups,
     appName,
     turnstileSiteKey: siteKey,
-    masterKeyConfigured: ring.keys.length > 0,
+    masterKeyConfigured: true,
     authenticated: true,
     ip: clientIp(request),
   })
@@ -257,9 +264,8 @@ function sourceInput(body: SourceBody, existing?: SourceRow) {
 
 async function postSource(request: Request, env: Env): Promise<Response> {
   const input = sourceInput(await readJson<SourceBody>(request))
-  const ring = parseMasterKeys(env.MASTER_KEY)
-  if (!ring.keys.length) throw new ApiError(503, 'CONFIGURATION_ERROR', 'MASTER_KEY 未配置')
-  const id = await createSource(env, ring, input)
+  const masterKey = requireMasterKey(env)
+  const id = await createSource(env, masterKey, input)
   return json({ ok: true, id }, 201)
 }
 
@@ -269,7 +275,7 @@ async function putSource(request: Request, env: Env, path: string): Promise<Resp
   const existing = await getSource(env, id)
   if (!existing) throw new ApiError(404, 'NOT_FOUND', '源不存在')
   const input = sourceInput(await readJson<SourceBody>(request), existing)
-  const ids = await updateSource(env, parseMasterKeys(env.MASTER_KEY), existing, input)
+  const ids = await updateSource(env, requireMasterKey(env), existing, input)
   await pregenerateProfiles(env, ids)
   return json({ ok: true })
 }
@@ -313,8 +319,8 @@ async function editNodeApi(request: Request, env: Env): Promise<Response> {
   const row = await getNodeRow(env, nodeKey)
   if (!row) throw new ApiError(404, 'NOT_FOUND', '节点不存在')
 
-  const ring = parseMasterKeys(env.MASTER_KEY)
-  const bundle = await decryptNode(ring, row)
+  const masterKey = requireMasterKey(env)
+  const bundle = await decryptNode(masterKey, row)
 
   let status: 'active' | 'stale' | 'disabled' = bundle.status as 'active' | 'stale' | 'disabled'
   if (body.status !== undefined) {
@@ -341,7 +347,7 @@ async function editNodeApi(request: Request, env: Env): Promise<Response> {
     throw new ApiError(400, 'BAD_REQUEST', edited.error?.message ?? '节点字段无效')
   }
 
-  const result = await editNode(env, ring, nodeKey, {
+  const result = await editNode(env, masterKey, nodeKey, {
     ir: edited.ir,
     identity: edited.identity,
     display_name: edited.display_name ?? null,
@@ -400,11 +406,11 @@ async function refreshAll(env: Env): Promise<Response> {
 }
 
 async function getNodes(_request: Request, env: Env, url: URL): Promise<Response> {
-  const ring = parseMasterKeys(env.MASTER_KEY)
+  const masterKey = requireMasterKey(env)
   const sourceId = url.searchParams.get('sourceId')
   const status = url.searchParams.get('status') ?? undefined
   const search = url.searchParams.get('search') ?? undefined
-  const nodes = await listNodes(env, ring, {
+  const nodes = await listNodes(env, masterKey, {
     sourceId: sourceId ? Number(sourceId) : undefined,
     status,
     search,
@@ -422,8 +428,7 @@ async function importNodes(request: Request, env: Env): Promise<Response> {
   }>(request)
   const content = String(body.content ?? '')
   if (!content.trim()) throw new ApiError(400, 'BAD_REQUEST', '内容不能为空')
-  const ring = parseMasterKeys(env.MASTER_KEY)
-  if (!ring.keys.length) throw new ApiError(503, 'CONFIGURATION_ERROR', 'MASTER_KEY 未配置')
+  const masterKey = requireMasterKey(env)
 
   function parse(sourceId: number) {
     const parsed = wasmParseSources({
@@ -441,7 +446,7 @@ async function importNodes(request: Request, env: Env): Promise<Response> {
   if (!sourceId) {
     parse(0) // 先验证，创建成功后使用实际源 ID 生成节点主键。
     const name = String(body.source_name ?? '').trim() || `手工源 ${new Date().toISOString().slice(5, 16).replace('T', ' ')}`
-    sourceId = await createSource(env, ring, { name, kind: 'manual', enabled: body.enabled })
+    sourceId = await createSource(env, masterKey, { name, kind: 'manual', enabled: body.enabled })
   } else {
     const source = await getSource(env, sourceId)
     if (!source) throw new ApiError(404, 'NOT_FOUND', '源不存在')
@@ -451,7 +456,7 @@ async function importNodes(request: Request, env: Env): Promise<Response> {
     }
   }
   const result = parse(sourceId)
-  const stats = await refreshSourceNodes(env, ring, sourceId, result.nodes, result.warnings, mode)
+  const stats = await refreshSourceNodes(env, masterKey, sourceId, result.nodes, result.warnings, mode)
   await pregenerateProfiles(env, stats.affectedProfileIds)
   return json({ ok: true, source_id: sourceId, stats, warnings: result.warnings, parsed: result.stats })
 }
@@ -588,8 +593,8 @@ async function postProfile(request: Request, env: Env): Promise<Response> {
   const body = await readJson<Record<string, unknown>>(request)
   const input = profileBody(body)
   if (!input.name) throw new ApiError(400, 'BAD_REQUEST', '订阅名不能为空')
-  const ring = parseMasterKeys(env.MASTER_KEY)
-  const id = await createProfile(env, ring, input)
+  const masterKey = requireMasterKey(env)
+  const id = await createProfile(env, masterKey, input)
   return json({ ok: true, id }, 201)
 }
 
@@ -603,7 +608,7 @@ async function putProfile(request: Request, env: Env, path: string): Promise<Res
     name: existing.name,
     enabled: existing.enabled === 1,
   })
-  await updateProfile(env, parseMasterKeys(env.MASTER_KEY), id, input)
+  await updateProfile(env, id, input)
   await pregenerateProfiles(env, [id])
   return json({ ok: true })
 }
@@ -618,7 +623,7 @@ async function delProfile(env: Env, path: string): Promise<Response> {
 async function resetToken(env: Env, path: string): Promise<Response> {
   const id = Number(path.split('/')[3])
   if (!Number.isFinite(id)) throw new ApiError(400, 'BAD_REQUEST', '无效的订阅 ID')
-  const token = await resetProfileToken(env, parseMasterKeys(env.MASTER_KEY), id)
+  const token = await resetProfileToken(env, requireMasterKey(env), id)
   await pregenerateProfiles(env, [id])
   return json({ ok: true, token })
 }
@@ -641,10 +646,10 @@ async function previewProfile(request: Request, env: Env, path: string): Promise
   const body = await readJson<{ target?: string }>(request)
   const profile = await getProfile(env, profileId)
   if (!profile) throw new ApiError(404, 'NOT_FOUND', '订阅不存在')
-  const ring = parseMasterKeys(env.MASTER_KEY)
+  const masterKey = requireMasterKey(env)
   const target = body.target ?? DEFAULT_SUBSCRIPTION_TARGET
 
-  const built = await buildRender(env, ring, { id: profile.id, name: profile.name }, target, { includePlan: true })
+  const built = await buildRender(env, masterKey, { id: profile.id, name: profile.name }, target, { includePlan: true })
   if (!built.ok) {
     // 暂无可用节点时也通过 WASM 返回合法空配置，便于预览页展示结构与提示
     const emptyPlan = {

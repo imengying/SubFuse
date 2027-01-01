@@ -4,7 +4,7 @@
  *   Cache API → 预生成产物直取 → 现场渲染回填 → ETag/304 响应
  */
 import type { Env } from '../env'
-import { parseMasterKeys, type KeyRing } from '../crypto'
+import { parseMasterKey, type MasterKey } from '../crypto'
 import { getProfileByToken, type ProfileBundle } from '../db'
 import {
   CACHE_ORIGIN,
@@ -49,10 +49,10 @@ export async function handleSubscription(
   const negative = await readNegativeCache(cache, tokenNegKey)
   if (negative === 'not-found') return notFound()
 
-  const ring = parseMasterKeys(env.MASTER_KEY)
-  if (ring.keys.length === 0) return configError('MASTER_KEY 未配置')
+  const masterKey = parseMasterKey(env.MASTER_KEY)
+  if (!masterKey) return configError('MASTER_KEY 未配置')
 
-  const found = await getProfileByToken(env, ring, token)
+  const found = await getProfileByToken(env, masterKey, token)
   if (!found) {
     await writeNegativeCache(cache, tokenNegKey, 'not-found')
     return notFound()
@@ -63,13 +63,13 @@ export async function handleSubscription(
   const credLimit = await consumeRateLimit(env, 'RATE_LIMITER', `sub-cred:${credHash}`, SUB_CREDENTIAL_POLICY)
   if (!credLimit.allowed) return rateLimited(credLimit.retryAfterSeconds)
 
-  return serveProfile(request, env, ring, cache, credHash, bundle, params, opts)
+  return serveProfile(request, env, masterKey, cache, credHash, bundle, params, opts)
 }
 
 async function serveProfile(
   request: Request,
   env: Env,
-  ring: KeyRing,
+  masterKey: MasterKey,
   cache: ReturnType<typeof resolveCache>,
   credHash: string,
   bundle: ProfileBundle,
@@ -88,7 +88,7 @@ async function serveProfile(
     if (hit) return finalizeResponse(request, hit, true)
   }
 
-  const artifact = await readArtifact(env, ring, bundle.id, bundle.revision, variant)
+  const artifact = await readArtifact(env, masterKey, bundle.id, bundle.revision, variant)
   let built: BuildResult | { ok: false }
   let artifactHit = false
   if (artifact) {
@@ -105,12 +105,12 @@ async function serveProfile(
     }
   } else {
     const started = Date.now()
-    built = await buildRender(env, ring, bundle, target)
+    built = await buildRender(env, masterKey, bundle, target)
     const buildMs = Date.now() - started
     if (built.ok && variant === variantKey(DEFAULT_SUBSCRIPTION_TARGET)) {
       const backfill = writeArtifact(
         env,
-        ring,
+        masterKey,
         bundle.id,
         bundle.revision,
         variant,

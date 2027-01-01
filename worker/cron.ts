@@ -3,7 +3,7 @@
  * 与手动刷新共用同一逻辑，避免两条路径行为分叉。
  */
 import type { Env } from './env'
-import { parseMasterKeys } from './crypto'
+import { parseMasterKey } from './crypto'
 import { getSourceUrl, listSources, refreshSourceNodes, type SourceRow } from './db'
 import { safeFetchText } from './safe-fetch'
 import { parseUserinfo } from './subscription/headers'
@@ -27,14 +27,14 @@ export interface RefreshOneResult {
 }
 
 export async function refreshOneSource(env: Env, source: SourceRow): Promise<RefreshOneResult> {
-  const ring = parseMasterKeys(env.MASTER_KEY)
-  if (ring.keys.length === 0) {
+  const masterKey = parseMasterKey(env.MASTER_KEY)
+  if (!masterKey) {
     return { source_id: source.id, ok: false, error: 'MASTER_KEY 未配置' }
   }
   if (source.kind === 'manual') {
     return { source_id: source.id, ok: true, skipped: 'manual' }
   }
-  const url = await getSourceUrl(env, ring, source)
+  const url = await getSourceUrl(env, masterKey, source)
   if (!url) return { source_id: source.id, ok: false, error: '源缺少 URL' }
 
   const now = Date.now()
@@ -55,7 +55,7 @@ export async function refreshOneSource(env: Env, source: SourceRow): Promise<Ref
     if (!result.nodes.length && !explicitEmpty) {
       throw new Error('上游内容未解析出有效节点，已保留原节点，请检查订阅地址和有效期')
     }
-    const stats = await refreshSourceNodes(env, ring, source.id, result.nodes, result.warnings, 'replace')
+    const stats = await refreshSourceNodes(env, masterKey, source.id, result.nodes, result.warnings, 'replace')
     const userinfo = parseUserinfo(fetched.headers['subscription-userinfo'])
 
     await env.DB.prepare(

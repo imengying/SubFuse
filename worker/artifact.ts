@@ -2,7 +2,7 @@
  * 渲染产物表（D1）：变更驱动预生成 + 读路径直取。
  */
 import type { Env } from './env'
-import { open, seal, type KeyRing } from './crypto'
+import { open, seal, type MasterKey } from './crypto'
 
 /** 超过这个大小的产物不落库（D1 单行 2 MiB 上限，留一半余量） */
 export const ARTIFACT_MAX_BYTES = 1024 * 1024
@@ -28,7 +28,7 @@ function ctx(profileId: number, revision: number, variant: string) {
 
 export async function readArtifact(
   env: Env,
-  ring: KeyRing,
+  masterKey: MasterKey,
   profileId: number,
   revision: number,
   variant: string,
@@ -40,7 +40,7 @@ export async function readArtifact(
     .first<ArtifactRow>()
   if (!row) return null
   try {
-    const text = await open(ring, row.entry_enc, ctx(profileId, revision, variant))
+    const text = await open(masterKey, row.entry_enc, ctx(profileId, revision, variant))
     return JSON.parse(text) as ArtifactPayload
   } catch {
     return null
@@ -55,7 +55,7 @@ export interface WriteArtifactResult {
 
 export async function writeArtifact(
   env: Env,
-  ring: KeyRing,
+  masterKey: MasterKey,
   profileId: number,
   revision: number,
   variant: string,
@@ -68,7 +68,7 @@ export async function writeArtifact(
     return { stored: false, bytes, reason: 'artifact_too_large' }
   }
   try {
-    const enc = await seal(ring, text, ctx(profileId, revision, variant))
+    const enc = await seal(masterKey, text, ctx(profileId, revision, variant))
     await env.DB.prepare(
       `INSERT OR REPLACE INTO rendered_artifacts
          (profile_id, revision, variant, entry_enc, bytes, node_count, build_ms, created_at)

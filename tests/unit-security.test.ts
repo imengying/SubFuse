@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { hmacHex, open, parseMasterKeys, randomToken, seal, sha256Hex, timingSafeEqual } from '../worker/crypto'
+import { hmacHex, open, parseMasterKey, randomToken, seal, sha256Hex, timingSafeEqual } from '../worker/crypto'
 import { validatePublicHttpUrl } from '../worker/ssrf'
 import { API_POLICY, consumeRateLimit, resetMemoryRateLimits } from '../worker/rate-limit'
 import type { Env } from '../worker/env'
@@ -8,47 +8,44 @@ const KEY_A = 'a'.repeat(64)
 const KEY_B = 'b'.repeat(64)
 
 describe('crypto: HKDF + AES-GCM seal/open', () => {
-  test('rejects missing master key', () => {
-    expect(parseMasterKeys(undefined).keys.length).toBe(0)
-    expect(parseMasterKeys('not-a-key').keys.length).toBe(0)
-    expect(parseMasterKeys(KEY_A).keys.length).toBe(1)
+  test('only accepts a single 64-hex master key', () => {
+    expect(parseMasterKey(undefined)).toBeNull()
+    expect(parseMasterKey('not-a-key')).toBeNull()
+    expect(parseMasterKey(btoa('a'.repeat(32)))).toBeNull()
+    expect(parseMasterKey(`${KEY_A},${KEY_B}`)).toBeNull()
+    expect(parseMasterKey(KEY_A)?.raw.length).toBe(32)
   })
 
   test('round-trips with AAD binding', async () => {
-    const ring = parseMasterKeys(KEY_A)
+    const key = parseMasterKey(KEY_A)!
     const ctx = { table: 'nodes', column: 'ir_enc', key: 'node-1' }
-    const ct = await seal(ring, '{"a":1}', ctx)
+    const ct = await seal(key, '{"a":1}', ctx)
     expect(ct.startsWith('v1:')).toBe(true)
-    // kid 必须由单向哈希派生，不能暴露 MASTER_KEY 原始前缀字节
-    expect(ct.startsWith(`v1:${KEY_A.slice(0, 16)}:`)).toBe(false)
-    expect(await open(ring, ct, ctx)).toBe('{"a":1}')
+    expect(ct.split(':')).toHaveLength(2)
+    expect(await open(key, ct, ctx)).toBe('{"a":1}')
   })
 
   test('fails when AAD row/column is tampered', async () => {
-    const ring = parseMasterKeys(KEY_A)
-    const ct = await seal(ring, 'secret', { table: 'nodes', column: 'ir_enc', key: 'node-1' })
-    await expect(open(ring, ct, { table: 'nodes', column: 'ir_enc', key: 'node-2' })).rejects.toThrow()
-    await expect(open(ring, ct, { table: 'profiles', column: 'ir_enc', key: 'node-1' })).rejects.toThrow()
+    const key = parseMasterKey(KEY_A)!
+    const ct = await seal(key, 'secret', { table: 'nodes', column: 'ir_enc', key: 'node-1' })
+    await expect(open(key, ct, { table: 'nodes', column: 'ir_enc', key: 'node-2' })).rejects.toThrow()
+    await expect(open(key, ct, { table: 'profiles', column: 'ir_enc', key: 'node-1' })).rejects.toThrow()
   })
 
   test('ciphertext tampering fails', async () => {
-    const ring = parseMasterKeys(KEY_A)
-    const ct = await seal(ring, 'secret', { table: 't', column: 'c', key: '1' })
+    const key = parseMasterKey(KEY_A)!
+    const ct = await seal(key, 'secret', { table: 't', column: 'c', key: '1' })
     const prefix = ct.slice(0, -4)
     const broken = prefix + (ct.endsWith('AAAA') ? 'BBBB' : 'AAAA')
-    await expect(open(ring, broken, { table: 't', column: 'c', key: '1' })).rejects.toThrow()
+    await expect(open(key, broken, { table: 't', column: 'c', key: '1' })).rejects.toThrow()
   })
 
-  test('supports key rotation: old ciphertext readable by new ring', async () => {
-    const oldRing = parseMasterKeys(KEY_A)
-    const newRing = parseMasterKeys(`${KEY_B},${KEY_A}`)
+  test('fails with wrong master key', async () => {
+    const keyA = parseMasterKey(KEY_A)!
+    const keyB = parseMasterKey(KEY_B)!
     const ctx = { table: 'nodes', column: 'ir_enc', key: 'k' }
-    const ct = await seal(oldRing, 'v', ctx)
-    expect(await open(newRing, ct, ctx)).toBe('v')
-    // 新加密用第一把（B）
-    const ct2 = await seal(newRing, 'v2', ctx)
-    expect(ct2).not.toBe(ct)
-    await expect(open(oldRing, ct2, ctx)).rejects.toThrow()
+    const ct = await seal(keyA, 'v', ctx)
+    await expect(open(keyB, ct, ctx)).rejects.toThrow()
   })
 
   test('timingSafeEqual semantics', async () => {
@@ -60,11 +57,11 @@ describe('crypto: HKDF + AES-GCM seal/open', () => {
 
   test('sha256Hex + hmacHex + randomToken', async () => {
     expect(await sha256Hex('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
-    const ring = parseMasterKeys(KEY_A)
-    const sig1 = await hmacHex(ring, 'session', 'msg')
+    const key = parseMasterKey(KEY_A)!
+    const sig1 = await hmacHex(key, 'session', 'msg')
     expect(sig1).toHaveLength(64)
-    expect(sig1).toBe(await hmacHex(ring, 'session', 'msg'))
-    expect(sig1).not.toBe(await hmacHex(ring, 'other', 'msg'))
+    expect(sig1).toBe(await hmacHex(key, 'session', 'msg'))
+    expect(sig1).not.toBe(await hmacHex(key, 'other', 'msg'))
     const t = randomToken(16)
     expect(t.length).toBeGreaterThanOrEqual(20)
     expect(/^[A-Za-z0-9_-]+$/.test(t)).toBe(true)

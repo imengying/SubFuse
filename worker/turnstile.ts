@@ -15,7 +15,7 @@
  *     （静默跳过会让人以为校验开着）
  */
 import { ApiError, type Env } from './env'
-import { parseMasterKeys } from './crypto'
+import { parseMasterKey } from './crypto'
 import { getSecretSetting, getSetting } from './db'
 
 const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
@@ -38,11 +38,11 @@ export interface TurnstileSettings {
 }
 
 async function readConfig(env: Env) {
-  const ring = parseMasterKeys(env.MASTER_KEY)
+  const masterKey = parseMasterKey(env.MASTER_KEY)
   const [enabled, siteKey, secret] = await Promise.all([
     getSetting(env, SETTING_TURNSTILE_ENABLED),
     getSetting(env, SETTING_TURNSTILE_SITE_KEY),
-    ring.keys.length > 0 ? getSecretSetting(env, ring, SETTING_TURNSTILE_SECRET_KEY) : Promise.resolve(null),
+    masterKey ? getSecretSetting(env, masterKey, SETTING_TURNSTILE_SECRET_KEY) : Promise.resolve(null),
   ])
   return { enabled: enabled === '1', siteKey: siteKey ?? '', secret }
 }

@@ -2,7 +2,7 @@
  * Profile 渲染链路（订阅输出、配置预览与预生成器共用）。
  */
 import type { Env } from '../env'
-import { open, type KeyRing } from '../crypto'
+import { open, type MasterKey } from '../crypto'
 import {
   listNodeGroups,
   listSources,
@@ -49,7 +49,7 @@ export interface LoadedNode {
 
 export async function loadNodesByKeys(
   env: Env,
-  ring: KeyRing,
+  masterKey: MasterKey,
   keys: string[],
 ): Promise<LoadedNode[]> {
   if (keys.length === 0) return []
@@ -67,7 +67,7 @@ export async function loadNodesByKeys(
   await Promise.all(
     rows.map(async (row, index) => {
       const ir = JSON.parse(
-        await open(ring, row.ir_enc, { table: 'nodes', column: 'ir_enc', key: row.node_key }),
+        await open(masterKey, row.ir_enc, { table: 'nodes', column: 'ir_enc', key: row.node_key }),
       ) as Record<string, unknown>
       if (row.display_name) ir.name = row.display_name
       out[index] = {
@@ -98,7 +98,7 @@ export interface PreparedPlan {
  */
 export async function prepareProfilePlan(
   env: Env,
-  ring: KeyRing,
+  masterKey: MasterKey,
   profileId: number,
   profileName: string,
   target: string,
@@ -110,7 +110,7 @@ export async function prepareProfilePlan(
   for (const group of nodeGroups) {
     for (const m of group.nodes) if (m.enabled) keys.add(m.node_key)
   }
-  const loaded = await loadNodesByKeys(env, ring, [...keys])
+  const loaded = await loadNodesByKeys(env, masterKey, [...keys])
   if (!loaded.length) return null
   const byKey = new Map(loaded.map((node) => [node.node_key, node]))
 
@@ -144,12 +144,12 @@ export async function prepareProfilePlan(
 /** 执行一次完整渲染（含解密与 WASM 渲染）。 */
 export async function buildRender(
   env: Env,
-  ring: KeyRing,
+  masterKey: MasterKey,
   bundle: Pick<ProfileBundle, 'id' | 'name'>,
   target: string,
   opts: { includePlan?: boolean } = {},
 ): Promise<BuildResult | BuildFail> {
-  const plan = await prepareProfilePlan(env, ring, bundle.id, bundle.name, target)
+  const plan = await prepareProfilePlan(env, masterKey, bundle.id, bundle.name, target)
   if (!plan) return { ok: false }
 
   const rendered = wasmRenderProfile({ plan })

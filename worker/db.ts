@@ -3,7 +3,7 @@
  * 所有敏感列以 `*_enc` 加密存储，读写走 crypto.seal / open。
  */
 import { ApiError, type Env } from './env'
-import { open, randomToken, seal, sha256Hex, type KeyRing } from './crypto'
+import { open, randomToken, seal, sha256Hex, type MasterKey } from './crypto'
 import { chunked, placeholders } from './sql'
 
 export interface SourceRow {
@@ -134,14 +134,14 @@ export async function getSource(env: Env, id: number): Promise<SourceRow | null>
   return env.DB.prepare('SELECT * FROM sources WHERE id = ?').bind(id).first<SourceRow>()
 }
 
-export async function getSourceUrl(_env: Env, ring: KeyRing, row: SourceRow): Promise<string | null> {
+export async function getSourceUrl(_env: Env, masterKey: MasterKey, row: SourceRow): Promise<string | null> {
   if (!row.url_enc) return null
-  return open(ring, row.url_enc, sourceCtx(row.id))
+  return open(masterKey, row.url_enc, sourceCtx(row.id))
 }
 
-export async function createSource(env: Env, ring: KeyRing, input: SourceInput): Promise<number> {
+export async function createSource(env: Env, masterKey: MasterKey, input: SourceInput): Promise<number> {
   const now = Date.now()
-  const urlEnc = input.url ? await seal(ring, input.url, sourceCtx(0)) : null
+  const urlEnc = input.url ? await seal(masterKey, input.url, sourceCtx(0)) : null
   const res = await env.DB.prepare(
     `INSERT INTO sources (name, kind, url_enc, enabled, sort_order, fetch_interval_minutes, user_agent, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -160,16 +160,16 @@ export async function createSource(env: Env, ring: KeyRing, input: SourceInput):
     .run()
   const id = Number(res.meta?.last_row_id ?? 0)
   if (urlEnc && input.url) {
-    const fixed = await seal(ring, input.url, sourceCtx(id))
+    const fixed = await seal(masterKey, input.url, sourceCtx(id))
     await env.DB.prepare('UPDATE sources SET url_enc = ? WHERE id = ?').bind(fixed, id).run()
   }
   return id
 }
 
-export async function updateSource(env: Env, ring: KeyRing, source: SourceRow, input: SourceInput): Promise<number[]> {
+export async function updateSource(env: Env, masterKey: MasterKey, source: SourceRow, input: SourceInput): Promise<number[]> {
   const id = source.id
   const now = Date.now()
-  const urlEnc = input.url ? await seal(ring, input.url, sourceCtx(id)) : null
+  const urlEnc = input.url ? await seal(masterKey, input.url, sourceCtx(id)) : null
   const sets: string[] = ['name = ?', 'enabled = ?', 'updated_at = ?']
   const binds: unknown[] = [input.name.trim(), input.enabled === false ? 0 : 1, now]
   if (urlEnc) {
@@ -254,7 +254,7 @@ function syncSourceCounts(env: Env, sourceId: number, now: number): D1PreparedSt
 /** 全量刷新和明确选择按名称替换的手工导入可继承唯一同名节点的绑定。 */
 export async function refreshSourceNodes(
   env: Env,
-  ring: KeyRing,
+  masterKey: MasterKey,
   sourceId: number,
   parsed: ParsedNodeFromWasm[],
   warnings: unknown[],
@@ -312,8 +312,8 @@ export async function refreshSourceNodes(
     const displayName = inherited ? inherited.display_name : prev?.display_name ?? null
 
     if (!prev || prev.content_hash !== p.content_hash) {
-      const irEnc = await seal(ring, JSON.stringify(p.ir), irCtx(key))
-      const credEnc = await seal(ring, JSON.stringify(splitCred(p.ir)), credCtx(key))
+      const irEnc = await seal(masterKey, JSON.stringify(p.ir), irCtx(key))
+      const credEnc = await seal(masterKey, JSON.stringify(splitCred(p.ir)), credCtx(key))
       statements.push(env.DB.prepare(
         `INSERT INTO nodes
           (node_key, source_id, protocol, server, port, credential_id, transport_identity, content_hash,
@@ -433,7 +433,7 @@ function bumpProfileRevision(env: Env, profileId: number, now: number): D1Prepar
   return env.DB.prepare('UPDATE profiles SET revision = revision + 1, updated_at = ? WHERE id = ?').bind(now, profileId)
 }
 
-export async function listNodes(env: Env, ring: KeyRing, filter: { sourceId?: number; status?: string; search?: string } = {}): Promise<NodeBundle[]> {
+export async function listNodes(env: Env, masterKey: MasterKey, filter: { sourceId?: number; status?: string; search?: string } = {}): Promise<NodeBundle[]> {
   const clauses: string[] = []
   const binds: unknown[] = []
   if (filter.sourceId !== undefined) {
@@ -457,14 +457,14 @@ export async function listNodes(env: Env, ring: KeyRing, filter: { sourceId?: nu
 
   const out: NodeBundle[] = []
   for (const row of results ?? []) {
-    out.push(await decryptNode(ring, row))
+    out.push(await decryptNode(masterKey, row))
   }
   return out
 }
 
-export async function decryptNode(ring: KeyRing, row: NodeRow & { source_name?: string }): Promise<NodeBundle> {
-  const ir = JSON.parse(await open(ring, row.ir_enc, irCtx(row.node_key))) as Record<string, unknown>
-  const cred = JSON.parse(await open(ring, row.cred_enc, credCtx(row.node_key))) as Record<string, unknown>
+export async function decryptNode(masterKey: MasterKey, row: NodeRow & { source_name?: string }): Promise<NodeBundle> {
+  const ir = JSON.parse(await open(masterKey, row.ir_enc, irCtx(row.node_key))) as Record<string, unknown>
+  const cred = JSON.parse(await open(masterKey, row.cred_enc, credCtx(row.node_key))) as Record<string, unknown>
   return {
     node_key: row.node_key,
     ir,
@@ -520,7 +520,7 @@ export interface NodeEditResult {
  */
 export async function editNode(
   env: Env,
-  ring: KeyRing,
+  masterKey: MasterKey,
   previousKey: string,
   patch: NodeEditPatch,
 ): Promise<NodeEditResult | null> {
@@ -537,8 +537,8 @@ export async function editNode(
     if (clash) return { node_key: previousKey, previous_node_key: previousKey, rekeyed: false, affected_profile_ids: [], conflict: nextKey }
   }
 
-  const irEnc = await seal(ring, JSON.stringify(patch.ir), irCtx(nextKey))
-  const credEnc = await seal(ring, JSON.stringify(splitCred(patch.ir)), credCtx(nextKey))
+  const irEnc = await seal(masterKey, JSON.stringify(patch.ir), irCtx(nextKey))
+  const credEnc = await seal(masterKey, JSON.stringify(splitCred(patch.ir)), credCtx(nextKey))
 
   const statements: D1PreparedStatement[] = []
   const affected = new Set<number>()
@@ -864,7 +864,7 @@ export interface ProfileBundle {
   updated_at: number
 }
 
-export async function listProfiles(env: Env, ring: KeyRing): Promise<ProfileBundle[]> {
+export async function listProfiles(env: Env, masterKey: MasterKey): Promise<ProfileBundle[]> {
   const { results } = await env.DB.prepare(
     `SELECT p.*,
             (SELECT COUNT(*) FROM node_groups g WHERE g.profile_id = p.id) AS group_count,
@@ -877,14 +877,14 @@ export async function listProfiles(env: Env, ring: KeyRing): Promise<ProfileBund
        FROM profiles p
       ORDER BY p.sort_order ASC, p.id ASC`,
   ).all<ProfileRow & { group_count: number; node_count: number }>()
-  return Promise.all((results ?? []).map((r) => decryptProfile(ring, r)))
+  return Promise.all((results ?? []).map((r) => decryptProfile(masterKey, r)))
 }
 
 async function decryptProfile(
-  ring: KeyRing,
+  masterKey: MasterKey,
   row: ProfileRow & { group_count?: number; node_count?: number },
 ): Promise<ProfileBundle> {
-  const token = await open(ring, row.token_enc, tokenCtx(row.id))
+  const token = await open(masterKey, row.token_enc, tokenCtx(row.id))
   return {
     id: row.id,
     name: row.name,
@@ -901,20 +901,20 @@ async function decryptProfile(
 
 export async function getProfileByToken(
   env: Env,
-  ring: KeyRing,
+  masterKey: MasterKey,
   token: string,
 ): Promise<{ row: ProfileRow; bundle: ProfileBundle } | null> {
   const hash = await sha256Hex(token)
   const row = await env.DB.prepare('SELECT * FROM profiles WHERE token_hash = ?').bind(hash).first<ProfileRow>()
   if (!row) return null
-  return { row, bundle: await decryptProfile(ring, row) }
+  return { row, bundle: await decryptProfile(masterKey, row) }
 }
 
 export async function getProfile(env: Env, id: number): Promise<ProfileRow | null> {
   return env.DB.prepare('SELECT * FROM profiles WHERE id = ?').bind(id).first<ProfileRow>()
 }
 
-export async function createProfile(env: Env, ring: KeyRing, input: ProfileInput): Promise<number> {
+export async function createProfile(env: Env, masterKey: MasterKey, input: ProfileInput): Promise<number> {
   const now = Date.now()
   const token = randomToken(24)
   const hash = await sha256Hex(token)
@@ -925,7 +925,7 @@ export async function createProfile(env: Env, ring: KeyRing, input: ProfileInput
     .bind(
       input.name.trim(),
       hash,
-      await seal(ring, token, tokenCtx(0)),
+      await seal(masterKey, token, tokenCtx(0)),
       input.enabled === false ? 0 : 1,
       input.sort_order ?? 0,
       now,
@@ -933,12 +933,12 @@ export async function createProfile(env: Env, ring: KeyRing, input: ProfileInput
     )
     .run()
   const id = Number(res.meta?.last_row_id ?? 0)
-  const tokenEnc = await seal(ring, token, tokenCtx(id))
+  const tokenEnc = await seal(masterKey, token, tokenCtx(id))
   await env.DB.prepare('UPDATE profiles SET token_enc = ? WHERE id = ?').bind(tokenEnc, id).run()
   return id
 }
 
-export async function updateProfile(env: Env, _ring: KeyRing, id: number, input: ProfileInput): Promise<void> {
+export async function updateProfile(env: Env, id: number, input: ProfileInput): Promise<void> {
   const now = Date.now()
   await env.DB.prepare(
     `UPDATE profiles
@@ -953,10 +953,10 @@ export async function deleteProfile(env: Env, id: number): Promise<void> {
   await env.DB.prepare('DELETE FROM profiles WHERE id = ?').bind(id).run()
 }
 
-export async function resetProfileToken(env: Env, ring: KeyRing, id: number): Promise<string> {
+export async function resetProfileToken(env: Env, masterKey: MasterKey, id: number): Promise<string> {
   const token = randomToken(24)
   const hash = await sha256Hex(token)
-  const enc = await seal(ring, token, tokenCtx(id))
+  const enc = await seal(masterKey, token, tokenCtx(id))
   await env.DB.prepare(
     'UPDATE profiles SET token_hash = ?, token_enc = ?, revision = revision + 1, updated_at = ? WHERE id = ?',
   )
@@ -1188,12 +1188,12 @@ export async function getSetting(env: Env, key: string): Promise<string | null> 
   return row?.value ?? null
 }
 
-export async function getSecretSetting(env: Env, ring: KeyRing, key: string): Promise<string | null> {
+export async function getSecretSetting(env: Env, masterKey: MasterKey, key: string): Promise<string | null> {
   const row = await env.DB.prepare('SELECT value_enc FROM settings WHERE key = ?')
     .bind(key)
     .first<{ value_enc: string | null }>()
   if (!row?.value_enc) return null
-  return open(ring, row.value_enc, { table: 'settings', column: 'value_enc', key })
+  return open(masterKey, row.value_enc, { table: 'settings', column: 'value_enc', key })
 }
 
 export function settingStatement(env: Env, key: string, value: string | null, secret = false): D1PreparedStatement {
@@ -1205,9 +1205,9 @@ export function settingStatement(env: Env, key: string, value: string | null, se
   ).bind(key, secret ? null : trimmed, secret ? trimmed : null, Date.now())
 }
 
-export async function secretSettingStatement(env: Env, ring: KeyRing, key: string, value: string | null) {
+export async function secretSettingStatement(env: Env, masterKey: MasterKey, key: string, value: string | null) {
   const encrypted = value?.trim()
-    ? await seal(ring, value.trim(), { table: 'settings', column: 'value_enc', key })
+    ? await seal(masterKey, value.trim(), { table: 'settings', column: 'value_enc', key })
     : null
   return settingStatement(env, key, encrypted, true)
 }

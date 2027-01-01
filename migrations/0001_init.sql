@@ -4,7 +4,7 @@
 -- 约定
 --   * 时间戳统一为 Unix 毫秒 INTEGER
 --   * 布尔以 INTEGER 0/1 存储
---   * 敏感字段一律 `*_enc`：WebCrypto AES-256-GCM，格式 `v1:<kid>:<b64url(nonce||ct||tag)>`
+--   * 敏感字段一律 `*_enc`：WebCrypto AES-256-GCM，格式 `v1:<b64url(nonce||ct||tag)>`
 --     AAD = `表名:列名:主键`，防跨行挪用密文
 --   * 节点身份：主键 node_key = hash(source_id|protocol|server|port|credential_id|transport_identity)
 -- ============================================================================
