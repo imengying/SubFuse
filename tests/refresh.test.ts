@@ -254,14 +254,14 @@ test('定时调度只刷新到期且启用的远端源，刷新后更新订阅�
     calls++
     return new Response(B)
   })
-  await worker.scheduled({ cron: '*/15 * * * *' })
+  await worker.scheduled({ cron: '0 */12 * * *' })
   expect(calls).toBe(1)
   expect((await fresh.nodes())[0].server).toBe('a.example.com')
   expect((await disabled.nodes())[0].server).toBe('a.example.com')
   const result = await p.sub()
   expect(await result.text()).toContain('b.example.com')
   expect(result.headers.get('x-subfuse-artifact')).toBe('HIT')
-  await worker.scheduled({ cron: '*/15 * * * *' })
+  await worker.scheduled({ cron: '0 */12 * * *' })
   expect(calls).toBe(1)
 })
 

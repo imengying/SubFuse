@@ -45,7 +45,7 @@ namespace_id = "2002"
 simple = { limit = 5, period = 60 }
 
 [triggers]
-crons = ["*/15 * * * *"]
+crons = ["0 */12 * * *"]
 
 [observability.logs]
 enabled = true
