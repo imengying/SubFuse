@@ -9,7 +9,7 @@
  */
 import { el, icon, ICONS } from '../ui/dom'
 import { makeSortable } from '../ui/sortable'
-import { badge, button, confirmDialog, field, note, openDialog, textInput } from '../ui/components'
+import { badge, button, confirmDialog, field, note, openDialog, protocolBadge, textInput } from '../ui/components'
 import { card } from '../ui/parts'
 import { apiErrorMessage, type ApiClient } from '../api'
 import { toast } from '../ui/toast'
@@ -384,7 +384,7 @@ export function renderNodeGroups(
               { attrs: { for: inputId } },
               checkbox,
               el('span', { class: 'pn-name', text: node.display_name ?? node.name }),
-              el('span', { class: 'muted text-2xs', text: node.protocol }),
+              protocolBadge(node.protocol),
             ),
             overrideInput,
           ),
@@ -482,7 +482,7 @@ export function renderNodeGroups(
         mountedBody = el(
           'div',
           { class: 'profile-nodes-body', attrs: { id: bodyId } },
-          el('div', { class: 'label-text', text: '分组节点（拖拽或点箭头调整顺序）' }),
+          el('div', { class: 'label-text', text: '已绑定节点' }),
           boundChipsHost,
           bulk,
           searchBox,
@@ -548,7 +548,7 @@ export function renderNodeGroups(
           'div',
           { class: 'row-wrap group-summary-main' },
           el('strong', { text: group.name }),
-          badge(group.profile_name, 'primary'),
+          el('span', { class: 'badge badge-primary' }, icon(ICONS.link, 11), el('span', { text: group.profile_name })),
           badge(summaryCountText(), activeCount > 0 ? 'ok' : 'default'),
         ),
       )

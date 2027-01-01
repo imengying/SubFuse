@@ -213,8 +213,12 @@ export function openDialog(options: DialogOptions): { close: () => void; dialog:
   dialog.append(
     el('div', { class: 'dialog-head' }, el('h2', { class: 'dialog-title', text: options.title }), closeBtn),
   )
-  if (options.description) dialog.append(el('p', { class: 'dialog-desc', text: options.description }))
-  if (options.content) dialog.append(options.content)
+  if (options.description || options.content) {
+    const bodyWrap = el('div', { class: 'dialog-body' })
+    if (options.description) bodyWrap.append(el('p', { class: 'dialog-desc', text: options.description }))
+    if (options.content) bodyWrap.append(options.content)
+    dialog.append(bodyWrap)
+  }
 
   const onKey = (event: KeyboardEvent) => {
     if (event.key === 'Escape') close()

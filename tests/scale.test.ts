@@ -131,7 +131,7 @@ describe('规模化与预生成产物', () => {
   test('绑定 500 节点后预生成产物落库', async () => {
     const created = await call('/api/profiles', {
       method: 'POST',
-      body: JSON.stringify({ name: '大规模订阅', node_keys: [] }),
+      body: JSON.stringify({ name: '大规模订阅' }),
     })
     expect(created.status).toBe(201)
     profileId = (await json(created)).id

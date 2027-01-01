@@ -78,7 +78,7 @@ async function main(): Promise<void> {
   const keys = nodesBody.nodes.map((n) => n.node_key)
   const profileRes = await call('/api/profiles', {
     method: 'POST',
-    body: JSON.stringify({ name: 'bench500', node_keys: [] }),
+    body: JSON.stringify({ name: 'bench500' }),
   })
   const profileId = ((await profileRes.json()) as { id: number }).id
   const list = (await (await call('/api/profiles')).json()) as { profiles: { id: number; token: string }[] }

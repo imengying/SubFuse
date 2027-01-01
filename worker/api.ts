@@ -397,13 +397,14 @@ async function getNodes(_request: Request, env: Env, url: URL): Promise<Response
 }
 
 async function importNodes(request: Request, env: Env): Promise<Response> {
-  const body = await readJson<{ source_id?: number; content?: string }>(request)
+  const body = await readJson<{ source_id?: number; source_name?: string; content?: string }>(request)
   const content = String(body.content ?? '')
   if (!content.trim()) throw new ApiError(400, 'BAD_REQUEST', '内容不能为空')
   const ring = parseMasterKeys(env.MASTER_KEY)
   let sourceId = body.source_id
   if (!sourceId) {
-    sourceId = await createSource(env, ring, { name: `手工导入 ${new Date().toISOString().slice(0, 16)}`, kind: 'manual' })
+    const name = String(body.source_name ?? '').trim() || `手工源 ${new Date().toISOString().slice(5, 16).replace('T', ' ')}`
+    sourceId = await createSource(env, ring, { name, kind: 'manual' })
   } else {
     const source = await getSource(env, sourceId)
     if (!source) throw new ApiError(404, 'NOT_FOUND', '源不存在')
@@ -545,37 +546,7 @@ async function postProfile(request: Request, env: Env): Promise<Response> {
   if (!input.name) throw new ApiError(400, 'BAD_REQUEST', '订阅名不能为空')
   const ring = parseMasterKeys(env.MASTER_KEY)
   const id = await createProfile(env, ring, input)
-
-  // 新建订阅默认创建一个「默认分组」并绑定全部活跃节点（显式传 node_keys: [] 可留空）
-  const requested = Array.isArray(body.node_keys) ? (body.node_keys as string[]) : null
-  const selections: NodeSelectionInput[] =
-    requested !== null
-      ? requested.map((key, index) => ({ node_key: key, position: index, name_override: null, enabled: true }))
-      : await defaultNodeSelections(env)
-
-  let defaultGroupId: number | null = null
-  if (selections.length > 0) {
-    defaultGroupId = await createNodeGroup(env, {
-      profile_id: id,
-      name: '默认分组',
-      position: 0,
-      selections,
-    })
-    await pregenerateProfiles(env, [id])
-  }
-  return json({ ok: true, id, default_group_id: defaultGroupId, node_count: selections.length }, 201)
-}
-
-async function defaultNodeSelections(env: Env): Promise<NodeSelectionInput[]> {
-  const { results } = await env.DB.prepare(
-    `SELECT node_key FROM nodes WHERE status = 'active' ORDER BY source_id ASC, name ASC, node_key ASC`,
-  ).all<{ node_key: string }>()
-  return (results ?? []).map((row, index) => ({
-    node_key: row.node_key,
-    position: index,
-    name_override: null,
-    enabled: true,
-  }))
+  return json({ ok: true, id }, 201)
 }
 
 async function putProfile(request: Request, env: Env, path: string): Promise<Response> {

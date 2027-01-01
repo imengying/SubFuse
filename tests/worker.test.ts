@@ -198,7 +198,7 @@ describe('SubFuse Worker 集成链路', () => {
     await res.arrayBuffer()
   })
 
-  test('创建 Profile 并通过节点分组绑定节点', async () => {
+  test('创建空 Profile 并通过节点分组绑定节点', async () => {
     const res = await call('/api/profiles', {
       method: 'POST',
       body: JSON.stringify({ name: '我的订阅' }),
@@ -206,24 +206,25 @@ describe('SubFuse Worker 集成链路', () => {
     expect(res.status).toBe(201)
     const created = await json(res)
     profileId = created.id
-    defaultGroupId = created.default_group_id
 
     const list = await json(await call('/api/profiles'))
     const found = (list.profiles as Json[]).find((p) => p.id === profileId)
     expect(found).toBeTruthy()
+    expect(found?.group_count).toBe(0)
+    expect(found?.node_count).toBe(0)
     profileToken = String(found?.token ?? '')
 
-    const renameDefault = await call(`/api/node-groups/${defaultGroupId}`, {
-      method: 'PUT',
+    const group1 = await call('/api/node-groups', {
+      method: 'POST',
       body: JSON.stringify({
+        profile_id: profileId,
         name: '全部节点',
         selections: nodeKeys.map((key, index) => ({ node_key: key, position: index })),
       }),
     })
-    expect(renameDefault.status).toBe(200)
-    await renameDefault.arrayBuffer()
+    expect(group1.status).toBe(201)
+    defaultGroupId = (await json(group1)).id
 
-    // 再建一个单节点分组，用于验证多分组渲染与级联清理空组提示
     const group2 = await call('/api/node-groups', {
       method: 'POST',
       body: JSON.stringify({

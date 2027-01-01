@@ -134,6 +134,16 @@ describe('节点编辑', () => {
     })
     expect(created.status).toBe(201)
     profileId = (await json(created)).id
+    const groupRes = await call('/api/node-groups', {
+      method: 'POST',
+      body: JSON.stringify({
+        profile_id: profileId,
+        name: '测试分组',
+        selections: [hkKey, jpKey, sgKey].map((key, index) => ({ node_key: key, position: index })),
+      }),
+    })
+    expect(groupRes.status).toBe(201)
+    await groupRes.arrayBuffer()
     const profiles = (await json(await call('/api/profiles'))).profiles as { id: number; token: string }[]
     profileToken = profiles.find((p) => p.id === profileId)!.token
   }, 120_000)

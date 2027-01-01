@@ -220,6 +220,15 @@ export function renderNodes(
             },
             icon(ICONS.edit, 15),
           ),
+          el(
+            'button',
+            {
+              class: 'icon-act icon-act-danger',
+              attrs: { type: 'button', title: '删除节点', 'aria-label': `删除 ${node.display_name ?? node.name}` },
+              on: { click: () => void runCleanup('delete', [node.node_key]) },
+            },
+            icon(ICONS.trash, 15),
+          ),
         ),
       )
     })
@@ -252,23 +261,32 @@ export function renderNodes(
   }
 
   const openImport = () => {
+    const hasSources = state.sources.length > 0
     const sourceSelectInline = el(
       'select',
       { class: 'select' },
       ...state.sources.map((s) => el('option', { text: s.name, attrs: { value: String(s.id) } })),
+      el('option', { text: '+ 新建手工源', attrs: { value: 'new' } }),
     ) as HTMLSelectElement
-    const content = textareaInput('', '粘贴分享链接或 Clash YAML 片段…')
+    const sourceNameInput = textInput('', '例如：自建节点')
+    const sourceNameField = field({ label: '源名称' }, sourceNameInput)
+
+    const syncSourceNameField = () => {
+      sourceNameField.style.display = !hasSources || sourceSelectInline.value === 'new' ? '' : 'none'
+    }
+    syncSourceNameField()
+    sourceSelectInline.addEventListener('change', syncSourceNameField)
+
+    const content = textareaInput('', '粘贴分享链接、Base64 或 Clash YAML…')
     const errorHost = el('div')
 
     openDialog({
       title: '导入节点',
-      description: '支持分享链接、Base64 与 Clash YAML（增量合并）。',
       content: el(
         'div',
-        { class: 'stack' },
-        state.sources.length > 0
-          ? field({ label: '导入到源' }, sourceSelectInline)
-          : note('当前没有源，将自动创建一个手工源。', 'info'),
+        { class: 'stack-sm' },
+        hasSources ? field({ label: '导入到源' }, sourceSelectInline) : null,
+        sourceNameField,
         field({ label: '节点内容' }, content),
         errorHost,
       ),
@@ -279,13 +297,20 @@ export function renderNodes(
           variant: 'primary',
           onClick: async () => {
             errorHost.replaceChildren()
+            const creatingNew = !hasSources || sourceSelectInline.value === 'new'
+            const nextSourceName = sourceNameInput.value.trim()
+            if (creatingNew && !nextSourceName) {
+              errorHost.append(note('请输入源名称', 'danger', { alert: true }))
+              throw new Error('validation')
+            }
             if (!content.value.trim()) {
               errorHost.append(note('内容不能为空', 'danger', { alert: true }))
               throw new Error('validation')
             }
             try {
               const res = await api.post<{ stats: { added: number; updated: number } }>('/api/nodes/import', {
-                source_id: state.sources.length > 0 ? Number(sourceSelectInline.value) : undefined,
+                source_id: creatingNew ? undefined : Number(sourceSelectInline.value),
+                source_name: creatingNew ? nextSourceName : undefined,
                 content: content.value,
               })
               toast(`导入完成：新增 ${res.stats.added} · 更新 ${res.stats.updated}`, 'success')

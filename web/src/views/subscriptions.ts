@@ -201,11 +201,6 @@ export function renderSubscriptions(
         { class: 'list-item-main sub-item-main' },
         statusBadges,
         linkDisplay,
-        el('span', {
-          class: 'muted-45 text-2xs break-words',
-          dataset: { profileMeta: String(profile.id) },
-          text: `${profile.group_count} 个分组 · ${profile.node_count} 个节点 · r${profile.revision}`,
-        }),
       ),
       controls,
     )

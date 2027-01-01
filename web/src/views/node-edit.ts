@@ -1,14 +1,8 @@
 /**
- * 节点编辑对话框。
- *
- * 默认只显示「常用」字段（协议 / 地址 / 端口 / 凭据 / 显示名 / 状态）：
- * 折叠面板里的 TLS 与传输字段对绝大多数改地址的场景用不着，全铺开反而更吓人。
- *
- * 提交给 `/api/nodes/edit` 时只传用户动过的字段：后端按字段合并，
- * 不动的字段沿用库里原值 —— 也就不会因为前端没渲染某个字段而把它清空。
+ * 节点编辑对话框：紧凑双/三列栅格，默认状态零滚动，高级 TLS 与传输层按需展开。
  */
 import { el } from '../ui/dom'
-import { field, note, openDialog, textInput } from '../ui/components'
+import { field, note, openDialog, switchField, textInput } from '../ui/components'
 import { apiErrorMessage, type ApiClient } from '../api'
 import { toast } from '../ui/toast'
 import { PROTOCOLS } from '../ui/format'
@@ -24,7 +18,6 @@ export interface EditNodeResult {
 
 interface EditPayload {
   node_key: string
-  /** 换协议时项目要求清掉旧协议的凭据字段，避免残留 */
   clear_credentials?: string[]
   display_name?: string | null
   status?: string
@@ -51,7 +44,6 @@ interface EditPayload {
   reality_short_id?: string
 }
 
-/** 各协议用哪个字段当凭据 —— 也决定了编辑表单里那一栏怎么称呼 */
 function credentialField(protocol: string): { key: 'uuid' | 'password' | 'username'; label: string } {
   if (protocol === 'vless' || protocol === 'vmess') return { key: 'uuid', label: 'UUID' }
   if (protocol === 'socks5' || protocol === 'http') return { key: 'username', label: '用户名' }
@@ -64,19 +56,8 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
   const transport = (ir.transport as Record<string, unknown> | undefined) ?? {}
   const irString = (key: string): string => (typeof ir[key] === 'string' ? (ir[key] as string) : '')
 
-  // ---- 常用字段 ----
-  const displayName = textInput(node.display_name ?? '')
-  const protocolSelect = el(
-    'select',
-    { class: 'select' },
-    ...PROTOCOLS.map((p) => el('option', { text: p, attrs: { value: p } })),
-  ) as HTMLSelectElement
-  protocolSelect.value = node.protocol
-  const cred = credentialField(node.protocol)
-  const credInput = textInput(irString(cred.key), cred.label)
-  const server = textInput(node.server, 'example.com')
-  const port = textInput(String(node.port))
-  port.inputMode = 'numeric'
+  // ---- 基础字段 ----
+  const displayName = textInput(node.display_name ?? '', node.name)
   const statusSelect = el(
     'select',
     { class: 'select' },
@@ -86,18 +67,41 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
   ) as HTMLSelectElement
   statusSelect.value = node.status
 
-  // ---- TLS ----
-  const tlsEnabled = el('input', { attrs: { type: 'checkbox' } }) as HTMLInputElement
-  tlsEnabled.checked = tls.enabled === true
-  const sni = textInput(typeof tls.sni === 'string' ? tls.sni : '')
-  const fingerprint = textInput(typeof tls.fingerprint === 'string' ? tls.fingerprint : '', 'chrome / firefox / safari')
-  const alpn = textInput(Array.isArray(tls.alpn) ? (tls.alpn as string[]).join(',') : '', 'h2,http/1.1')
-  const skipCert = el('input', { attrs: { type: 'checkbox' } }) as HTMLInputElement
-  skipCert.checked = tls.skip_cert_verify === true
-  const realityPk = textInput(typeof tls.reality_public_key === 'string' ? tls.reality_public_key : '')
-  const realitySid = textInput(typeof tls.reality_short_id === 'string' ? tls.reality_short_id : '')
+  const protocolSelect = el(
+    'select',
+    { class: 'select' },
+    ...PROTOCOLS.map((p) => el('option', { text: p, attrs: { value: p } })),
+  ) as HTMLSelectElement
+  protocolSelect.value = node.protocol
 
-  // ---- 传输 ----
+  const server = textInput(node.server, 'example.com')
+  server.classList.add('mono')
+  const port = textInput(String(node.port), '443')
+  port.inputMode = 'numeric'
+  port.classList.add('mono')
+
+  const cred = credentialField(node.protocol)
+  const credInput = textInput(irString(cred.key), cred.label)
+  credInput.classList.add('mono')
+
+  // ---- 高级：TLS 与传输 ----
+  let tlsEnabledVal = tls.enabled === true
+  let skipCertVal = tls.skip_cert_verify === true
+  const tlsSwitch = switchField('启用 TLS', tlsEnabledVal, (v) => {
+    tlsEnabledVal = v
+  })
+  const skipCertSwitch = switchField('跳过证书校验', skipCertVal, (v) => {
+    skipCertVal = v
+  })
+
+  const sni = textInput(typeof tls.sni === 'string' ? tls.sni : '', '默认跟随服务器')
+  const fingerprint = textInput(typeof tls.fingerprint === 'string' ? tls.fingerprint : '', 'chrome / firefox')
+  const alpn = textInput(Array.isArray(tls.alpn) ? (tls.alpn as string[]).join(',') : '', 'h2,http/1.1')
+  const realityPk = textInput(typeof tls.reality_public_key === 'string' ? tls.reality_public_key : '', 'Public Key')
+  realityPk.classList.add('mono')
+  const realitySid = textInput(typeof tls.reality_short_id === 'string' ? tls.reality_short_id : '', 'Short ID')
+  realitySid.classList.add('mono')
+
   const networkSelect = el(
     'select',
     { class: 'select' },
@@ -106,7 +110,7 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
   networkSelect.value = typeof transport.network === 'string' && transport.network ? transport.network : 'tcp'
   const wsPath = textInput(typeof transport.ws_path === 'string' ? transport.ws_path : '', '/path')
   const wsHost = textInput(typeof transport.ws_host === 'string' ? transport.ws_host : '', '伪装 Host')
-  const grpcService = textInput(typeof transport.grpc_service_name === 'string' ? transport.grpc_service_name : '')
+  const grpcService = textInput(typeof transport.grpc_service_name === 'string' ? transport.grpc_service_name : '', 'Service Name')
 
   const errorHost = el('div')
   const showError = (message: string): void => {
@@ -116,7 +120,6 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
   const credField = field({ label: cred.label }, credInput)
   const credFieldLabel = credField.querySelector('.label-text')
 
-  // 协议改变时切换凭据栏的标签与取值（凭据字段名随协议不同）
   protocolSelect.addEventListener('change', () => {
     const next = credentialField(protocolSelect.value)
     if (credFieldLabel) credFieldLabel.textContent = next.label
@@ -124,7 +127,6 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
     if (!credInput.value) credInput.value = irString(next.key)
   })
 
-  /** 只收集「用户改过」的字段，没改的发 undefined 让后端沿用原值 */
   const collect = (): EditPayload => {
     const payload: EditPayload = { node_key: node.node_key }
     const nextProtocol = protocolSelect.value
@@ -133,7 +135,6 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
     if (server.value.trim() !== node.server) payload.server = server.value.trim()
     if (Number(port.value) !== node.port) payload.port = Number(port.value)
     if (nextCred.key !== cred.key) {
-      // 换了协议：把旧协议的凭据字段清掉，否则 uuid 会残留在 trojan 节点里
       payload.clear_credentials = [cred.key]
       if (credInput.value.trim()) payload[nextCred.key] = credInput.value.trim()
     } else if (credInput.value.trim() !== irString(cred.key)) {
@@ -144,7 +145,7 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
     if (nextDisplay !== (node.display_name ?? null)) payload.display_name = nextDisplay
     if (statusSelect.value !== node.status) payload.status = statusSelect.value
 
-    if (tlsEnabled.checked !== (tls.enabled === true)) payload.tls = tlsEnabled.checked
+    if (tlsEnabledVal !== (tls.enabled === true)) payload.tls = tlsEnabledVal
     if (sni.value.trim() !== (typeof tls.sni === 'string' ? tls.sni : '')) payload.sni = sni.value.trim()
     if (fingerprint.value.trim() !== (typeof tls.fingerprint === 'string' ? tls.fingerprint : '')) {
       payload.fingerprint = fingerprint.value.trim()
@@ -157,7 +158,7 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
       .map((v) => v.trim())
       .filter(Boolean)
     if (nextAlpn.join(',') !== prevAlpn.join(',')) payload.alpn = nextAlpn
-    if (skipCert.checked !== (tls.skip_cert_verify === true)) payload.skip_cert_verify = skipCert.checked
+    if (skipCertVal !== (tls.skip_cert_verify === true)) payload.skip_cert_verify = skipCertVal
     if (realityPk.value.trim() !== (typeof tls.reality_public_key === 'string' ? tls.reality_public_key : '')) {
       payload.reality_public_key = realityPk.value.trim()
     }
@@ -181,19 +182,20 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
 
   const advancedBody = el(
     'div',
-    { class: 'stack' },
-    field({ label: 'TLS' }, el('label', { class: 'checkbox-row' }, tlsEnabled, el('span', { text: '启用 TLS' }))),
-    field({ label: 'SNI', hint: '留空则使用服务器地址' }, sni),
-    field({ label: '指纹', hint: 'uTLS 指纹，常见 chrome / firefox / safari' }, fingerprint),
-    field({ label: 'ALPN', hint: '逗号分隔，如 h2,http/1.1' }, alpn),
-    field({ label: '跳过证书校验' }, el('label', { class: 'checkbox-row' }, skipCert, el('span', { text: '不校验证书链（不安全，仅自签证书时用）' }))),
-    field({ label: 'Reality 公钥' }, realityPk),
-    field({ label: 'Reality Short ID' }, realitySid),
-    field({ label: '传输网络' }, networkSelect),
-    field({ label: 'WS 路径' }, wsPath),
-    field({ label: 'WS Host' }, wsHost),
+    { class: 'stack-sm' },
+    el('div', { class: 'node-edit-switches' }, tlsSwitch, skipCertSwitch),
+    el('div', { class: 'form-grid form-grid-2' }, field({ label: 'SNI' }, sni), field({ label: 'uTLS 指纹' }, fingerprint)),
+    el('div', { class: 'form-grid form-grid-2' }, field({ label: 'ALPN' }, alpn), field({ label: '传输网络' }, networkSelect)),
+    el(
+      'div',
+      { class: 'form-grid form-grid-2' },
+      field({ label: 'Reality 公钥' }, realityPk),
+      field({ label: 'Reality Short ID' }, realitySid),
+    ),
+    el('div', { class: 'form-grid form-grid-2' }, field({ label: 'WS 路径' }, wsPath), field({ label: 'WS Host' }, wsHost)),
     field({ label: 'gRPC Service' }, grpcService),
   )
+
   const advancedDetails = el(
     'details',
     { class: 'details-fold' },
@@ -203,17 +205,25 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
 
   openDialog({
     title: '编辑节点',
+    dialogClass: 'dialog-node-edit',
     content: el(
       'div',
-      { class: 'stack' },
-      field({ label: '显示名' }, displayName),
-      field({ label: '协议' }, protocolSelect),
-      field({ label: '服务器' }, server),
-      field({ label: '端口' }, port),
+      { class: 'stack-sm' },
+      el(
+        'div',
+        { class: 'node-edit-row-top' },
+        field({ label: '显示名' }, displayName),
+        field({ label: '状态' }, statusSelect),
+      ),
+      el(
+        'div',
+        { class: 'node-edit-row-addr' },
+        field({ label: '协议' }, protocolSelect),
+        field({ label: '服务器' }, server),
+        field({ label: '端口' }, port),
+      ),
       credField,
-      field({ label: '状态' }, statusSelect),
       advancedDetails,
-      el('p', { class: 'muted text-2xs', text: `${node.source_name ?? ''} · 节点 key ${node.node_key.slice(0, 12)}…` }),
       errorHost,
     ),
     actions: [
@@ -235,9 +245,7 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
           try {
             const result = await api.post<EditNodeResult>('/api/nodes/edit', collect())
             toast(
-              result.rekeyed
-                ? '已保存：节点身份已更新，订阅绑定已自动迁移'
-                : '节点已保存',
+              result.rekeyed ? '已保存，节点绑定已同步迁移' : '节点已保存',
               'success',
             )
             await onDone(result)

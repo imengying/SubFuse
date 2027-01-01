@@ -95,19 +95,11 @@ export function bootApp(root: HTMLElement): void {
     if (nodesView.visible > nodes.length + 100) nodesView.visible = 100
   }
 
-  /** 静默同步全局状态与页头计数/订阅元信息，不卸载当前页面 DOM（避免局部操作触发整页屏闪） */
+  /** 静默同步全局状态与页头计数，不卸载当前页面 DOM（避免局部操作触发整页屏闪） */
   async function syncStateSilent(): Promise<void> {
     try {
       await loadState()
       syncShell()
-      if (state && shell) {
-        for (const p of state.profiles) {
-          const metaEl = shell.main.querySelector<HTMLElement>(`[data-profile-meta="${p.id}"]`)
-          if (metaEl) {
-            metaEl.textContent = `${p.group_count} 个分组 · ${p.node_count} 个节点 · r${p.revision}`
-          }
-        }
-      }
     } catch (err) {
       if (err instanceof Error && (err as { status?: number }).status === 401) return
       toast(apiErrorMessage(err), 'danger')

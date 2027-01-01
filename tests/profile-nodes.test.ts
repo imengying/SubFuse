@@ -114,7 +114,7 @@ describe('节点分组与订阅绑定', () => {
     await mf?.dispose()
   })
 
-  test('新建订阅默认创建「默认分组」并绑定全部可用节点，/<token> 立刻可用', async () => {
+  test('新建订阅默认为空（不自动创建节点分组），绑定分组后 /<token> 立刻可用', async () => {
     const created = await call('/api/profiles', {
       method: 'POST',
       body: JSON.stringify({ name: '新订阅' }),
@@ -122,41 +122,57 @@ describe('节点分组与订阅绑定', () => {
     expect(created.status).toBe(201)
     const body = await json(created)
     profileId = body.id
-    defaultGroupId = body.default_group_id
-    expect(body.node_count).toBe(3)
-    expect(defaultGroupId).toBeGreaterThan(0)
 
     const list = await json(await call('/api/profiles'))
     const profile = (list.profiles as { id: number; token: string; group_count: number; node_count: number }[]).find(
       (p) => p.id === profileId,
     )!
     profileToken = profile.token
-    expect(profile.group_count).toBe(1)
-    expect(profile.node_count).toBe(3)
+    expect(profile.group_count).toBe(0)
+    expect(profile.node_count).toBe(0)
+
+    // 未建节点分组前返回 404
+    const emptySub = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
+    expect(emptySub.status).toBe(404)
+    await emptySub.arrayBuffer()
+
+    // 手动创建节点分组并绑定全部可用节点
+    const groupRes = await call('/api/node-groups', {
+      method: 'POST',
+      body: JSON.stringify({
+        profile_id: profileId,
+        name: '主力分组',
+        selections: nodeKeys.map((key, index) => ({ node_key: key, position: index })),
+      }),
+    })
+    expect(groupRes.status).toBe(201)
+    defaultGroupId = (await json(groupRes)).id
 
     const sub = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
     expect(sub.status).toBe(200)
     const text = await sub.text()
-    expect(text).toContain('默认分组')
+    expect(text).toContain('主力分组')
     expect(text).toContain('香港 01')
     expect(text).toContain('新加坡 03')
     expect(sub.headers.get('x-subfuse-artifact')).toBe('HIT')
   }, 120_000)
 
-  test('显式传空数组可以先不绑节点与分组', async () => {
-    const created = await call('/api/profiles', {
+  test('首次导入节点支持自定义手工源名称', async () => {
+    const imp = await call('/api/nodes/import', {
       method: 'POST',
-      body: JSON.stringify({ name: '空订阅', node_keys: [] }),
+      body: JSON.stringify({
+        source_name: '自建首源',
+        content: 'trojan://pw-new@tw.example.com:443?security=tls#台湾 01',
+      }),
     })
-    expect(created.status).toBe(201)
-    const body = await json(created)
-    expect(body.node_count).toBe(0)
-    expect(body.default_group_id).toBeNull()
-    const list = await json(await call('/api/profiles'))
-    const token = String((list.profiles as { id: number; token: string }[]).find((p) => p.id === body.id)?.token ?? '')
-    const sub = await call(`/${token}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
-    expect(sub.status).toBe(404)
-    await sub.arrayBuffer()
+    expect(imp.status).toBe(200)
+    const impBody = await json(imp)
+    const srcs = (await json(await call('/api/sources'))).sources as { id: number; name: string }[]
+    expect(srcs.find((s) => s.id === impBody.source_id)?.name).toBe('自建首源')
+    // 清理临时源
+    const del = await call(`/api/sources/${impBody.source_id}`, { method: 'DELETE' })
+    expect(del.status).toBe(200)
+    await del.arrayBuffer()
   }, 120_000)
 
   test('节点改名 display_name 立即进入输出（并推进 revision）', async () => {

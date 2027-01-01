@@ -208,7 +208,6 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
           })
         : button({
             label: '导入节点',
-            variant: 'primary',
             iconPath: ICONS.upload,
             size: 'sm',
             onClick: () => openManualImport(source),
