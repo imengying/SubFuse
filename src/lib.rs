@@ -4,7 +4,6 @@ pub mod capability;
 pub mod edit;
 pub mod identity;
 pub mod ir;
-pub mod naming;
 pub mod parse;
 pub mod render;
 pub mod resolve;
@@ -31,7 +30,7 @@ pub fn parse_sources(req: &str) -> String {
     serde_json::to_string(&response).unwrap_or_else(|e| error_json("serialize_failed", &e.to_string()))
 }
 
-/// Profile 预览：合并、消歧、命名、能力过滤、策略组求解（不含渲染正文）。
+/// Profile 预览：合并、消歧、能力过滤、节点分组求解（不含渲染正文）。
 #[wasm_bindgen]
 pub fn plan_profile(req: &str) -> String {
     let request: crate::resolve::PlanRequest = match serde_json::from_str(req) {
@@ -42,7 +41,7 @@ pub fn plan_profile(req: &str) -> String {
     serde_json::to_string(&response).unwrap_or_else(|e| error_json("serialize_failed", &e.to_string()))
 }
 
-/// Profile 渲染：解析后按目标客户端输出正文。
+/// Profile 渲染：解析后按目标客户端输出完整配置正文。
 #[wasm_bindgen]
 pub fn render_profile(req: &str) -> String {
     let request: crate::resolve::RenderRequest = match serde_json::from_str(req) {
@@ -89,7 +88,7 @@ mod tests {
     fn render_profile_endpoint_produces_mihomo_yaml() {
         let req = serde_json::json!({
             "plan": {
-                "profile": {"name": "p", "mode": "full", "target": "mihomo"},
+                "profile": {"name": "p", "target": "mihomo"},
                 "nodes": [{
                     "node_key": "k1",
                     "source_name": "S",

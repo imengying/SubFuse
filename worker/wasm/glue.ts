@@ -32,7 +32,7 @@ export interface ParseSourcesResponse {
 export interface PlanResponse {
   ok: boolean
   nodes: { node_key: string; name: string; ir: unknown }[]
-  groups: { name: string; type: string; proxies: string[]; fallback_used: boolean }[]
+  groups: { name: string; proxies: string[]; fallback_used: boolean }[]
   filtered: { node_key: string; name: string; protocol: string; reason: string }[]
   warnings: string[]
 }

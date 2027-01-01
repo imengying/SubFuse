@@ -1,5 +1,5 @@
 /**
- * D1 仓储：订阅源、节点池（含刷新继承）、Profile（含 db.batch 级联清理）。
+ * D1 仓储：订阅源、节点池（含刷新继承）、Profile、节点分组（含 db.batch 级联清理）。
  * 所有敏感列以 `*_enc` 加密存储，读写走 crypto.seal / open。
  */
 import type { Env } from './env'
@@ -35,26 +35,32 @@ export interface ProfileRow {
   token_hash: string
   token_enc: string
   enabled: number
-  template_mode: 'full' | 'nodes'
   revision: number
   sort_order: number
   created_at: number
   updated_at: number
 }
 
-export interface GroupRow {
+export interface NodeGroupRow {
   id: number
   profile_id: number
   name: string
-  type: string
   position: number
-  test_url: string | null
-  interval_seconds: number | null
-  strategy: string | null
-  lazy: number
-  filter_json: string
   created_at: number
   updated_at: number
+}
+
+export interface NodeGroupNodeRow {
+  group_id: number
+  node_key: string
+  position: number
+  name_override: string | null
+  enabled: number
+}
+
+export interface NodeGroupBundle extends NodeGroupRow {
+  profile_name: string
+  nodes: NodeGroupNodeRow[]
 }
 
 export interface NodeRow {
@@ -136,7 +142,6 @@ export async function getSourceUrl(_env: Env, ring: KeyRing, row: SourceRow): Pr
 export async function createSource(env: Env, ring: KeyRing, input: SourceInput): Promise<number> {
   const now = Date.now()
   const urlEnc = input.url ? await seal(ring, input.url, sourceCtx(0)) : null
-  // 先插入拿到 id，再用 id 作 AAD 重新加密（AAD 绑定主键）
   const res = await env.DB.prepare(
     `INSERT INTO sources (name, kind, url_enc, enabled, sort_order, fetch_interval_minutes, user_agent, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -211,7 +216,6 @@ export interface RefreshStats {
   affectedProfileIds: number[]
 }
 
-/** 提取凭据字段，与 ir 分列加密（ir 里也保留，便于出站渲染） */
 function splitCred(ir: Record<string, unknown>): Record<string, unknown> {
   const keys = ['uuid', 'password', 'private_key', 'public_key', 'preshared_key']
   const cred: Record<string, unknown> = {}
@@ -234,10 +238,9 @@ function syncSourceCounts(env: Env, sourceId: number, now: number): D1PreparedSt
 /**
  * 刷新/合并单个源的节点池：
  * 1) 先按 node_key 命中；content_hash 相同不写
- * 2) 未命中但 (source_id, origin_name) 命中别名 → 先插新节点再迁 profile/group 绑定（满足外键顺序），标 updated
+ * 2) 未命中但 (source_id, origin_name) 命中别名 → 先插新节点再迁 node_group_nodes 绑定（满足外键顺序），标 updated
  * 3) mode='replace'（远端全量刷新）时，本次未出现的未编辑节点标 stale；
  *    mode='merge'（手工导入）时保留原有节点不标 stale
- * 在单个 db.batch 中完成，并递增受影响 profile revision（revision 内嵌于缓存 key，旧缓存立即不可达）
  */
 export async function refreshSourceNodes(
   env: Env,
@@ -274,7 +277,6 @@ export async function refreshSourceNodes(
     seenKeys.add(p.node_key)
     const prev = byKey.get(p.node_key)
     if (prev) {
-      // 人工编辑过的节点：只更新「最后见到」时间，绝不覆盖 ir/名字/状态
       if (prev.edited === 1) {
         statements.push(
           env.DB.prepare('UPDATE nodes SET last_seen_at = ? WHERE node_key = ?').bind(now, p.node_key),
@@ -310,7 +312,6 @@ export async function refreshSourceNodes(
       continue
     }
 
-    // 未命中主指纹：尝试按原始名继承（仅在原节点未被人工编辑且未在本次出现时迁移）
     const aliasKey = aliasMap.get(p.origin_name)
     const candidate = aliasKey && aliasKey !== p.node_key ? byKey.get(aliasKey) : undefined
     const inherited = candidate && candidate.edited !== 1 ? candidate : undefined
@@ -318,7 +319,7 @@ export async function refreshSourceNodes(
     const irEnc = await seal(ring, JSON.stringify(p.ir), irCtx(p.node_key))
     const credEnc = await seal(ring, JSON.stringify(splitCred(p.ir)), credCtx(p.node_key))
 
-    // 外键约束要求：必须先插入新节点行，再迁移 profile_nodes / proxy_group_nodes 绑定
+    // 外键约束要求：先插新节点行，再迁移 node_group_nodes 绑定
     statements.push(
       env.DB.prepare(
         `INSERT OR REPLACE INTO nodes
@@ -346,39 +347,31 @@ export async function refreshSourceNodes(
 
     if (inherited && aliasKey) {
       replacedKeys.add(aliasKey)
-      // 主指纹变动但原名一致：迁移 profile_nodes / proxy_group_nodes 绑定到新 key
-      const profileRows = await env.DB.prepare(
-        'SELECT profile_id, position, name_override, enabled, added_at FROM profile_nodes WHERE node_key = ?',
+      const groupRows = await env.DB.prepare(
+        `SELECT ngn.group_id, ngn.position, ngn.name_override, ngn.enabled, ngn.added_at, g.profile_id
+           FROM node_group_nodes ngn
+           JOIN node_groups g ON g.id = ngn.group_id
+          WHERE ngn.node_key = ?`,
       )
         .bind(aliasKey)
-        .all<{ profile_id: number; position: number; name_override: string | null; enabled: number; added_at: number }>()
-      for (const row of profileRows.results ?? []) {
+        .all<{
+          group_id: number
+          position: number
+          name_override: string | null
+          enabled: number
+          added_at: number
+          profile_id: number
+        }>()
+      for (const row of groupRows.results ?? []) {
         statements.push(
-          env.DB.prepare('DELETE FROM profile_nodes WHERE node_key = ? AND profile_id = ?').bind(aliasKey, row.profile_id),
+          env.DB.prepare('DELETE FROM node_group_nodes WHERE node_key = ? AND group_id = ?').bind(aliasKey, row.group_id),
         )
         statements.push(
           env.DB.prepare(
-            'INSERT OR REPLACE INTO profile_nodes (profile_id, node_key, position, name_override, enabled, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          ).bind(row.profile_id, p.node_key, row.position, row.name_override, row.enabled, row.added_at, now),
+            'INSERT OR REPLACE INTO node_group_nodes (group_id, node_key, position, name_override, enabled, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          ).bind(row.group_id, p.node_key, row.position, row.name_override, row.enabled, row.added_at, now),
         )
         affected.add(row.profile_id)
-      }
-      const groupRows = await env.DB.prepare(
-        'SELECT group_id, position FROM proxy_group_nodes WHERE node_key = ?',
-      )
-        .bind(aliasKey)
-        .all<{ group_id: number; position: number }>()
-      for (const row of groupRows.results ?? []) {
-        statements.push(
-          env.DB.prepare('DELETE FROM proxy_group_nodes WHERE node_key = ? AND group_id = ?').bind(aliasKey, row.group_id),
-        )
-        statements.push(
-          env.DB.prepare('INSERT OR REPLACE INTO proxy_group_nodes (group_id, node_key, position) VALUES (?, ?, ?)').bind(
-            row.group_id,
-            p.node_key,
-            row.position,
-          ),
-        )
       }
       statements.push(
         env.DB.prepare(`UPDATE nodes SET status = 'stale', updated_at = ? WHERE node_key = ?`).bind(now, aliasKey),
@@ -395,14 +388,12 @@ export async function refreshSourceNodes(
     )
   }
 
-  // 全量刷新模式：本次未出现的未编辑节点 → stale（合并导入模式保留原有节点）
   let staled = 0
   if (mode === 'replace') {
     for (const row of existing.results ?? []) {
       if (seenKeys.has(row.node_key)) continue
       if (replacedKeys.has(row.node_key)) continue
       if (row.status === 'stale') continue
-      // 人工编辑过的节点不被上游「消失」判定成 stale：用户可能就是为了保留它
       if (row.edited === 1) continue
       statements.push(
         env.DB.prepare(`UPDATE nodes SET status = 'stale', updated_at = ? WHERE node_key = ?`).bind(now, row.node_key),
@@ -413,7 +404,6 @@ export async function refreshSourceNodes(
     }
   }
 
-  // 源元数据：用子查询回写精确的活跃/失效节点总数，告警始终以数组 JSON 存储
   statements.push(
     env.DB.prepare(
       `UPDATE sources SET last_refresh_at = ?, last_success_at = ?, last_error = NULL, last_warnings_json = ?,
@@ -441,7 +431,12 @@ export async function refreshSourceNodes(
 }
 
 export async function profilesReferencing(env: Env, nodeKey: string): Promise<number[]> {
-  const { results } = await env.DB.prepare('SELECT DISTINCT profile_id FROM profile_nodes WHERE node_key = ?')
+  const { results } = await env.DB.prepare(
+    `SELECT DISTINCT g.profile_id
+       FROM node_group_nodes ngn
+       JOIN node_groups g ON g.id = ngn.group_id
+      WHERE ngn.node_key = ?`,
+  )
     .bind(nodeKey)
     .all<{ profile_id: number }>()
   return (results ?? []).map((r) => r.profile_id)
@@ -510,9 +505,7 @@ export async function getNodeRow(env: Env, nodeKey: string): Promise<NodeRow | n
 // ---------------------------------------------------------------------------
 
 export interface NodeEditPatch {
-  /** 编辑后的完整 NodeIR（补丁合并与校验由 Rust 的 edit_node 完成） */
   ir: Record<string, unknown>
-  /** 由 WASM 按同一套规则重算的身份；server/port/protocol/凭据都可能变 */
   identity: {
     node_key: string
     credential_id: string
@@ -530,21 +523,13 @@ export interface NodeEditPatch {
 export interface NodeEditResult {
   node_key: string
   previous_node_key: string
-  /** node_key 变了（协议/地址/端口/凭据/传输层被改动）：绑定已迁移到新 key */
   rekeyed: boolean
   affected_profile_ids: number[]
-  /** 新 key 撞上了同源另一个已有节点：拒绝，返回该 key 供 API 报错 */
   conflict?: string
 }
 
 /**
- * 保存一次节点编辑。
- *
- * node_key 由「源 + 协议 + 服务器 + 端口 + 凭据 + 传输身份」散列而来，因此改这些字段
- * 会让 key 变化：此时必须在同一个 batch 里把 profile_nodes / proxy_group_nodes /
- * source_node_aliases 的绑定迁到新 key，并把旧 key 删掉 —— 否则用户的订阅会突然少节点。
- *
- * 只改显示名/非身份字段时 key 不变，原地 UPDATE 即可。
+ * 保存一次节点编辑；node_key 变化时原子迁移 node_group_nodes 与 source_node_aliases。
  */
 export async function editNode(
   env: Env,
@@ -558,9 +543,6 @@ export async function editNode(
   const now = Date.now()
   const nextKey = patch.identity.node_key
   const rekeyed = nextKey !== previousKey
-
-  // 「人工编辑过」只在 IR 内容真的不同时置位：只改显示名/状态不该挡住后续源刷新
-  // （只改显示名的 IR 与上游解析结果完全一致，重算出的 content_hash 会照旧相等）
   const edited = patch.identity.content_hash !== row.content_hash ? 1 : row.edited
 
   if (rekeyed) {
@@ -575,8 +557,6 @@ export async function editNode(
   const affected = new Set<number>()
 
   if (rekeyed) {
-    // 语句顺序受外键约束：先插新节点 → 再迁绑定 → 最后删旧绑定与旧节点。
-    // 反过来（先插绑定）会因为 profile_nodes.node_key 指向旧节点而被外键拒绝。
     statements.push(
       env.DB.prepare(
         `INSERT INTO nodes
@@ -606,35 +586,30 @@ export async function editNode(
       ),
     )
 
-    // 迁移绑定：三个引用表都要跟着搬到新 key，否则旧 key 删除后绑定被级联清掉
-    const profileRows = await env.DB.prepare(
-      'SELECT profile_id, position, name_override, enabled, added_at FROM profile_nodes WHERE node_key = ?',
+    const groupRows = await env.DB.prepare(
+      `SELECT ngn.group_id, ngn.position, ngn.name_override, ngn.enabled, ngn.added_at, g.profile_id
+         FROM node_group_nodes ngn
+         JOIN node_groups g ON g.id = ngn.group_id
+        WHERE ngn.node_key = ?`,
     )
       .bind(previousKey)
-      .all<{ profile_id: number; position: number; name_override: string | null; enabled: number; added_at: number }>()
-    for (const r of profileRows.results ?? []) {
+      .all<{
+        group_id: number
+        position: number
+        name_override: string | null
+        enabled: number
+        added_at: number
+        profile_id: number
+      }>()
+    for (const r of groupRows.results ?? []) {
       statements.push(
         env.DB.prepare(
-          'INSERT OR REPLACE INTO profile_nodes (profile_id, node_key, position, name_override, enabled, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        ).bind(r.profile_id, nextKey, r.position, r.name_override, r.enabled, r.added_at, now),
+          'INSERT OR REPLACE INTO node_group_nodes (group_id, node_key, position, name_override, enabled, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ).bind(r.group_id, nextKey, r.position, r.name_override, r.enabled, r.added_at, now),
       )
       affected.add(r.profile_id)
     }
 
-    const groupRows = await env.DB.prepare('SELECT group_id, position FROM proxy_group_nodes WHERE node_key = ?')
-      .bind(previousKey)
-      .all<{ group_id: number; position: number }>()
-    for (const r of groupRows.results ?? []) {
-      statements.push(
-        env.DB.prepare('INSERT OR REPLACE INTO proxy_group_nodes (group_id, node_key, position) VALUES (?, ?, ?)').bind(
-          r.group_id,
-          nextKey,
-          r.position,
-        ),
-      )
-    }
-
-    // 别名表也要指向新 key，否则下次刷新会按原名把绑定又迁回旧 key
     statements.push(
       env.DB.prepare('UPDATE source_node_aliases SET node_key = ?, updated_at = ? WHERE node_key = ?').bind(
         nextKey,
@@ -642,10 +617,7 @@ export async function editNode(
         previousKey,
       ),
     )
-
-    // 最后删旧绑定与旧节点（新绑定已存在；先删绑定再删节点避免外键级联把新绑定带走）
-    statements.push(env.DB.prepare('DELETE FROM profile_nodes WHERE node_key = ?').bind(previousKey))
-    statements.push(env.DB.prepare('DELETE FROM proxy_group_nodes WHERE node_key = ?').bind(previousKey))
+    statements.push(env.DB.prepare('DELETE FROM node_group_nodes WHERE node_key = ?').bind(previousKey))
     statements.push(env.DB.prepare('DELETE FROM nodes WHERE node_key = ?').bind(previousKey))
   } else {
     statements.push(
@@ -670,10 +642,8 @@ export async function editNode(
         previousKey,
       ),
     )
-    const profileRows = await env.DB.prepare('SELECT DISTINCT profile_id FROM profile_nodes WHERE node_key = ?')
-      .bind(previousKey)
-      .all<{ profile_id: number }>()
-    for (const r of profileRows.results ?? []) affected.add(r.profile_id)
+    const ids = await profilesReferencing(env, previousKey)
+    for (const pid of ids) affected.add(pid)
   }
 
   if (patch.status !== row.status) {
@@ -712,51 +682,50 @@ export interface ImpactPreview {
   will_delete_nodes: number
 }
 
-/** 只读预览：列出会被改动的 Profile 与策略组 */
+/** 只读预览：列出会被改动的订阅与节点分组 */
 export async function previewImpact(env: Env, req: CleanupRequest): Promise<ImpactPreview> {
   const keys = await resolveTargetNodeKeys(env, req)
   if (keys.length === 0) return { profiles: [], groups: [], removed_bindings: 0, will_delete_nodes: 0 }
-  // 分块查询：D1 单条语句最多 100 个绑定变量，节点数超过上限时必须分片
-  const profileAgg = new Map<number, { id: number; name: string; cnt: number }>()
+
+  const profileNames = new Map<number, string>()
+  const profileKeys = new Map<number, Set<string>>()
   const groupAgg = new Map<
     number,
     { id: number; name: string; profile_id: number; removed: number; total: number }
   >()
+  let removedBindings = 0
+
   for (const part of chunked(keys)) {
     const ph = placeholders(part.length)
-    const profileRows = await env.DB.prepare(
-      `SELECT p.id AS id, p.name AS name, COUNT(pn.node_key) AS cnt
-         FROM profile_nodes pn JOIN profiles p ON p.id = pn.profile_id
-        WHERE pn.node_key IN (${ph})
-        GROUP BY p.id, p.name`,
+    const rows = await env.DB.prepare(
+      `SELECT g.id AS group_id, g.name AS group_name, g.profile_id AS profile_id,
+              p.name AS profile_name, ngn.node_key AS node_key
+         FROM node_group_nodes ngn
+         JOIN node_groups g ON g.id = ngn.group_id
+         JOIN profiles p ON p.id = g.profile_id
+        WHERE ngn.node_key IN (${ph})`,
     )
       .bind(...part)
-      .all<{ id: number; name: string; cnt: number }>()
-    for (const row of profileRows.results ?? []) {
-      const prev = profileAgg.get(row.id)
-      if (prev) prev.cnt += row.cnt
-      else profileAgg.set(row.id, { ...row })
-    }
+      .all<{ group_id: number; group_name: string; profile_id: number; profile_name: string; node_key: string }>()
 
-    const groupRows = await env.DB.prepare(
-      `SELECT g.id AS id, g.name AS name, g.profile_id AS profile_id,
-              COUNT(gn.node_key) AS removed
-         FROM proxy_group_nodes gn JOIN proxy_groups g ON g.id = gn.group_id
-        WHERE gn.node_key IN (${ph})
-        GROUP BY g.id, g.name, g.profile_id`,
-    )
-      .bind(...part)
-      .all<{ id: number; name: string; profile_id: number; removed: number }>()
-    for (const row of groupRows.results ?? []) {
-      const prev = groupAgg.get(row.id)
-      if (prev) prev.removed += row.removed
-      else groupAgg.set(row.id, { ...row, total: 0 })
+    for (const row of rows.results ?? []) {
+      removedBindings += 1
+      profileNames.set(row.profile_id, row.profile_name)
+      let set = profileKeys.get(row.profile_id)
+      if (!set) {
+        set = new Set<string>()
+        profileKeys.set(row.profile_id, set)
+      }
+      set.add(row.node_key)
+
+      const prev = groupAgg.get(row.group_id)
+      if (prev) prev.removed += 1
+      else groupAgg.set(row.group_id, { id: row.group_id, name: row.group_name, profile_id: row.profile_id, removed: 1, total: 0 })
     }
   }
 
-  // 组总成员数单独查（分块会把同一组的 removed 拆到多条结果里，total 不能跟着重复算）
   for (const g of groupAgg.values()) {
-    const row = await env.DB.prepare('SELECT COUNT(*) AS total FROM proxy_group_nodes WHERE group_id = ?')
+    const row = await env.DB.prepare('SELECT COUNT(*) AS total FROM node_group_nodes WHERE group_id = ?')
       .bind(g.id)
       .first<{ total: number }>()
     g.total = row?.total ?? 0
@@ -764,7 +733,7 @@ export async function previewImpact(env: Env, req: CleanupRequest): Promise<Impa
 
   const emptiedByProfile = new Map<number, string[]>()
   const groups: ImpactPreview['groups'] = []
-  for (const g of [...groupAgg.values()]) {
+  for (const g of groupAgg.values()) {
     const remaining = Math.max(0, g.total - g.removed)
     groups.push({
       id: g.id,
@@ -780,16 +749,12 @@ export async function previewImpact(env: Env, req: CleanupRequest): Promise<Impa
     }
   }
 
-  const profiles = [...profileAgg.values()].map((p) => ({
-    id: p.id,
-    name: p.name,
-    removed_nodes: p.cnt,
-    emptied_groups: emptiedByProfile.get(p.id) ?? [],
+  const profiles = [...profileKeys.entries()].map(([id, set]) => ({
+    id,
+    name: profileNames.get(id) ?? '',
+    removed_nodes: set.size,
+    emptied_groups: emptiedByProfile.get(id) ?? [],
   }))
-
-  const removedBindings =
-    [...profileAgg.values()].reduce((sum, p) => sum + p.cnt, 0) +
-    [...groupAgg.values()].reduce((sum, g) => sum + g.removed, 0)
 
   return { profiles, groups, removed_bindings: removedBindings, will_delete_nodes: keys.length }
 }
@@ -799,8 +764,8 @@ export interface CleanupResult extends ImpactPreview {
 }
 
 /**
- * 执行级联清理：单个 db.batch 事务内同步清理 profile_nodes / proxy_group_nodes、
- * 删除或停用节点/源、同步源计数，并递增受影响 profile revision。
+ * 执行级联清理：单个 db.batch 事务内同步清理 node_group_nodes、
+ * 删除或停用节点/源、同步源计数，并递增受影响订阅 revision。
  */
 export async function executeCleanup(env: Env, req: CleanupRequest): Promise<CleanupResult> {
   const preview = await previewImpact(env, req)
@@ -813,7 +778,6 @@ export async function executeCleanup(env: Env, req: CleanupRequest): Promise<Cle
 
   if (keys.length > 0) {
     const parts = chunked(keys)
-    // 记录受影响源 ID，供删除/停用节点后回写精确的 node_count / stale_count
     if (req.action !== 'source_delete') {
       for (const part of parts) {
         const { results } = await env.DB.prepare(
@@ -827,8 +791,7 @@ export async function executeCleanup(env: Env, req: CleanupRequest): Promise<Cle
 
     for (const part of parts) {
       const ph = placeholders(part.length)
-      statements.push(env.DB.prepare(`DELETE FROM proxy_group_nodes WHERE node_key IN (${ph})`).bind(...part))
-      statements.push(env.DB.prepare(`DELETE FROM profile_nodes WHERE node_key IN (${ph})`).bind(...part))
+      statements.push(env.DB.prepare(`DELETE FROM node_group_nodes WHERE node_key IN (${ph})`).bind(...part))
     }
 
     switch (req.action) {
@@ -856,7 +819,6 @@ export async function executeCleanup(env: Env, req: CleanupRequest): Promise<Cle
     }
   }
 
-  // 即使源下有 0 个节点，也必须执行删除/停用源
   if (req.action === 'source_delete' && req.source_id !== undefined) {
     statements.push(env.DB.prepare('DELETE FROM sources WHERE id = ?').bind(req.source_id))
     affectedSourceIds.delete(req.source_id)
@@ -900,7 +862,6 @@ async function resolveTargetNodeKeys(env: Env, req: CleanupRequest): Promise<str
 export interface ProfileInput {
   name: string
   enabled?: boolean
-  template_mode?: 'full' | 'nodes'
   sort_order?: number
 }
 
@@ -909,34 +870,53 @@ export interface ProfileBundle {
   name: string
   token: string
   enabled: boolean
-  template_mode: string
   revision: number
   sort_order: number
+  group_count: number
+  node_count: number
   created_at: number
   updated_at: number
 }
 
 export async function listProfiles(env: Env, ring: KeyRing): Promise<ProfileBundle[]> {
-  const { results } = await env.DB.prepare('SELECT * FROM profiles ORDER BY sort_order ASC, id ASC').all<ProfileRow>()
+  const { results } = await env.DB.prepare(
+    `SELECT p.*,
+            (SELECT COUNT(*) FROM node_groups g WHERE g.profile_id = p.id) AS group_count,
+            (SELECT COUNT(DISTINCT ngn.node_key)
+               FROM node_group_nodes ngn
+               JOIN node_groups g ON g.id = ngn.group_id
+               JOIN nodes n ON n.node_key = ngn.node_key
+              WHERE g.profile_id = p.id AND ngn.enabled = 1 AND n.status = 'active') AS node_count
+       FROM profiles p
+      ORDER BY p.sort_order ASC, p.id ASC`,
+  ).all<ProfileRow & { group_count: number; node_count: number }>()
   return Promise.all((results ?? []).map((r) => decryptProfile(ring, r)))
 }
 
-async function decryptProfile(ring: KeyRing, row: ProfileRow): Promise<ProfileBundle> {
+async function decryptProfile(
+  ring: KeyRing,
+  row: ProfileRow & { group_count?: number; node_count?: number },
+): Promise<ProfileBundle> {
   const token = await open(ring, row.token_enc, tokenCtx(row.id))
   return {
     id: row.id,
     name: row.name,
     token,
     enabled: row.enabled === 1,
-    template_mode: row.template_mode,
     revision: row.revision,
     sort_order: row.sort_order,
+    group_count: Number(row.group_count ?? 0),
+    node_count: Number(row.node_count ?? 0),
     created_at: row.created_at,
     updated_at: row.updated_at,
   }
 }
 
-export async function getProfileByToken(env: Env, ring: KeyRing, token: string): Promise<{ row: ProfileRow; bundle: ProfileBundle } | null> {
+export async function getProfileByToken(
+  env: Env,
+  ring: KeyRing,
+  token: string,
+): Promise<{ row: ProfileRow; bundle: ProfileBundle } | null> {
   const hash = await sha256Hex(token)
   const row = await env.DB.prepare('SELECT * FROM profiles WHERE token_hash = ?').bind(hash).first<ProfileRow>()
   if (!row) return null
@@ -952,16 +932,14 @@ export async function createProfile(env: Env, ring: KeyRing, input: ProfileInput
   const token = randomToken(24)
   const hash = await sha256Hex(token)
   const res = await env.DB.prepare(
-    `INSERT INTO profiles (name, token_hash, token_enc, enabled, template_mode,
-       revision, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+    `INSERT INTO profiles (name, token_hash, token_enc, enabled, revision, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 1, ?, ?, ?)`,
   )
     .bind(
       input.name.trim(),
       hash,
       await seal(ring, token, tokenCtx(0)),
       input.enabled === false ? 0 : 1,
-      input.template_mode ?? 'full',
       input.sort_order ?? 0,
       now,
       now,
@@ -969,9 +947,7 @@ export async function createProfile(env: Env, ring: KeyRing, input: ProfileInput
     .run()
   const id = Number(res.meta?.last_row_id ?? 0)
   const tokenEnc = await seal(ring, token, tokenCtx(id))
-  await env.DB.prepare('UPDATE profiles SET token_enc = ? WHERE id = ?')
-    .bind(tokenEnc, id)
-    .run()
+  await env.DB.prepare('UPDATE profiles SET token_enc = ? WHERE id = ?').bind(tokenEnc, id).run()
   return id
 }
 
@@ -979,17 +955,10 @@ export async function updateProfile(env: Env, _ring: KeyRing, id: number, input:
   const now = Date.now()
   await env.DB.prepare(
     `UPDATE profiles
-        SET name = ?, enabled = ?, template_mode = ?,
-            revision = revision + 1, updated_at = ?
+        SET name = ?, enabled = ?, revision = revision + 1, updated_at = ?
       WHERE id = ?`,
   )
-    .bind(
-      input.name.trim(),
-      input.enabled === false ? 0 : 1,
-      input.template_mode ?? 'full',
-      now,
-      id,
-    )
+    .bind(input.name.trim(), input.enabled === false ? 0 : 1, now, id)
     .run()
 }
 
@@ -1010,188 +979,200 @@ export async function resetProfileToken(env: Env, ring: KeyRing, id: number): Pr
 }
 
 // ---------------------------------------------------------------------------
-// profile_nodes / proxy_groups
+// node_groups / node_group_nodes
 // ---------------------------------------------------------------------------
 
-export interface ProfileNodeRow {
-  profile_id: number
+export interface NodeSelectionInput {
   node_key: string
   position: number
-  name_override: string | null
-  enabled: number
+  name_override?: string | null
+  enabled?: boolean
 }
 
-export async function listProfileNodes(env: Env, profileId: number): Promise<ProfileNodeRow[]> {
-  const { results } = await env.DB.prepare(
-    'SELECT profile_id, node_key, position, name_override, enabled FROM profile_nodes WHERE profile_id = ? ORDER BY position ASC',
-  )
-    .bind(profileId)
-    .all<ProfileNodeRow>()
-  return results ?? []
-}
+export async function listNodeGroups(env: Env, profileId?: number): Promise<NodeGroupBundle[]> {
+  const query =
+    profileId !== undefined
+      ? env.DB.prepare(
+          `SELECT g.*, p.name AS profile_name
+             FROM node_groups g
+             JOIN profiles p ON p.id = g.profile_id
+            WHERE g.profile_id = ?
+            ORDER BY g.position ASC, g.id ASC`,
+        ).bind(profileId)
+      : env.DB.prepare(
+          `SELECT g.*, p.name AS profile_name
+             FROM node_groups g
+             JOIN profiles p ON p.id = g.profile_id
+            ORDER BY p.sort_order ASC, p.id ASC, g.position ASC, g.id ASC`,
+        )
 
-export async function setProfileNodes(
-  env: Env,
-  profileId: number,
-  selections: { node_key: string; position: number; name_override?: string | null; enabled?: boolean }[],
-): Promise<void> {
-  const now = Date.now()
-  const statements: D1PreparedStatement[] = [env.DB.prepare('DELETE FROM profile_nodes WHERE profile_id = ?').bind(profileId)]
-  for (const s of selections) {
-    statements.push(
-      env.DB.prepare(
-        'INSERT INTO profile_nodes (profile_id, node_key, position, name_override, enabled, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      ).bind(profileId, s.node_key, s.position, s.name_override ?? null, s.enabled === false ? 0 : 1, now, now),
+  const { results } = await query.all<NodeGroupRow & { profile_name: string }>()
+  const groups = results ?? []
+  if (groups.length === 0) return []
+
+  const groupIds = groups.map((g) => g.id)
+  const membersByGroup = new Map<number, NodeGroupNodeRow[]>()
+  for (const part of chunked(groupIds)) {
+    const { results: memberRows } = await env.DB.prepare(
+      `SELECT group_id, node_key, position, name_override, enabled
+         FROM node_group_nodes
+        WHERE group_id IN (${placeholders(part.length)})
+        ORDER BY position ASC, added_at ASC`,
     )
+      .bind(...part)
+      .all<NodeGroupNodeRow>()
+    for (const row of memberRows ?? []) {
+      const list = membersByGroup.get(row.group_id) ?? []
+      list.push(row)
+      membersByGroup.set(row.group_id, list)
+    }
   }
-  statements.push(bumpProfileRevision(env, profileId, now))
-  await env.DB.batch(statements)
+
+  return groups.map((g) => ({
+    ...g,
+    nodes: membersByGroup.get(g.id) ?? [],
+  }))
 }
 
-export async function listGroups(env: Env, profileId: number): Promise<GroupRow[]> {
-  const { results } = await env.DB.prepare('SELECT * FROM proxy_groups WHERE profile_id = ? ORDER BY position ASC, id ASC')
-    .bind(profileId)
-    .all<GroupRow>()
-  return results ?? []
+export async function getNodeGroup(env: Env, id: number): Promise<NodeGroupRow | null> {
+  return env.DB.prepare('SELECT * FROM node_groups WHERE id = ?').bind(id).first<NodeGroupRow>()
 }
 
-export async function listGroupMembers(env: Env, groupId: number): Promise<{ node_key: string; position: number }[]> {
-  const { results } = await env.DB.prepare('SELECT node_key, position FROM proxy_group_nodes WHERE group_id = ? ORDER BY position ASC')
-    .bind(groupId)
-    .all<{ node_key: string; position: number }>()
-  return results ?? []
-}
-
-export async function listGroupRefs(env: Env, groupId: number): Promise<number[]> {
-  const { results } = await env.DB.prepare('SELECT target_group_id FROM proxy_group_refs WHERE group_id = ? ORDER BY position ASC')
-    .bind(groupId)
-    .all<{ target_group_id: number }>()
-  return (results ?? []).map((r) => r.target_group_id)
-}
-
-export interface GroupInput {
-  name: string
-  type: string
-  position?: number
-  test_url?: string | null
-  interval_seconds?: number | null
-  strategy?: string | null
-  lazy?: boolean
-  filters?: Record<string, unknown>
-  members?: { node_key: string; position: number }[]
-  refs?: number[]
-}
-
-export async function createGroup(env: Env, profileId: number, input: GroupInput): Promise<number> {
+export async function createNodeGroup(
+  env: Env,
+  input: { profile_id: number; name: string; position?: number; selections?: NodeSelectionInput[] },
+): Promise<number> {
   const now = Date.now()
-  const res = await env.DB.prepare(
-    `INSERT INTO proxy_groups (profile_id, name, type, position, test_url, interval_seconds, strategy, lazy, filter_json, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  )
-    .bind(
-      profileId,
-      input.name.trim(),
-      input.type,
-      input.position ?? 0,
-      input.test_url ?? null,
-      input.interval_seconds ?? null,
-      input.strategy ?? null,
-      input.lazy ? 1 : 0,
-      JSON.stringify(input.filters ?? {}),
-      now,
-      now,
+  let position = input.position
+  if (position === undefined) {
+    const maxRow = await env.DB.prepare(
+      'SELECT COALESCE(MAX(position), -1) AS max_pos FROM node_groups WHERE profile_id = ?',
     )
+      .bind(input.profile_id)
+      .first<{ max_pos: number }>()
+    position = Number(maxRow?.max_pos ?? -1) + 1
+  }
+  const res = await env.DB.prepare(
+    `INSERT INTO node_groups (profile_id, name, position, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  )
+    .bind(input.profile_id, input.name.trim(), position, now, now)
     .run()
   const id = Number(res.meta?.last_row_id ?? 0)
-  await replaceGroupBindings(env, id, profileId, input.members ?? [], input.refs ?? [])
+
+  const statements: D1PreparedStatement[] = []
+  for (const [index, s] of (input.selections ?? []).entries()) {
+    statements.push(
+      env.DB.prepare(
+        `INSERT OR REPLACE INTO node_group_nodes (group_id, node_key, position, name_override, enabled, added_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(id, s.node_key, s.position ?? index, s.name_override ?? null, s.enabled === false ? 0 : 1, now, now),
+    )
+  }
+  statements.push(bumpProfileRevision(env, input.profile_id, now))
+  await env.DB.batch(statements)
   return id
 }
 
-export async function updateGroup(env: Env, id: number, profileId: number, input: GroupInput): Promise<void> {
+export async function updateNodeGroup(
+  env: Env,
+  id: number,
+  input: {
+    name?: string
+    profile_id?: number
+    position?: number
+    selections?: NodeSelectionInput[]
+  },
+): Promise<{ affectedProfileIds: number[] } | null> {
+  const existing = await getNodeGroup(env, id)
+  if (!existing) return null
+
   const now = Date.now()
-  await env.DB.prepare(
-    `UPDATE proxy_groups SET name = ?, type = ?, position = ?, test_url = ?, interval_seconds = ?, strategy = ?,
-       lazy = ?, filter_json = ?, updated_at = ? WHERE id = ?`,
-  )
-    .bind(
-      input.name.trim(),
-      input.type,
-      input.position ?? 0,
-      input.test_url ?? null,
-      input.interval_seconds ?? null,
-      input.strategy ?? null,
-      input.lazy ? 1 : 0,
-      JSON.stringify(input.filters ?? {}),
-      now,
-      id,
+  const nextProfileId = input.profile_id ?? existing.profile_id
+  const nextName = input.name !== undefined ? input.name.trim() : existing.name
+  let nextPosition = input.position ?? existing.position
+  if (input.position === undefined && nextProfileId !== existing.profile_id) {
+    const maxRow = await env.DB.prepare(
+      'SELECT COALESCE(MAX(position), -1) AS max_pos FROM node_groups WHERE profile_id = ?',
     )
-    .run()
-  await replaceGroupBindings(env, id, profileId, input.members ?? [], input.refs ?? [])
+      .bind(nextProfileId)
+      .first<{ max_pos: number }>()
+    nextPosition = Number(maxRow?.max_pos ?? -1) + 1
+  }
+
+  const statements: D1PreparedStatement[] = [
+    env.DB.prepare(
+      `UPDATE node_groups SET name = ?, profile_id = ?, position = ?, updated_at = ? WHERE id = ?`,
+    ).bind(nextName, nextProfileId, nextPosition, now, id),
+  ]
+
+  if (input.selections !== undefined) {
+    statements.push(env.DB.prepare('DELETE FROM node_group_nodes WHERE group_id = ?').bind(id))
+    for (const [index, s] of input.selections.entries()) {
+      statements.push(
+        env.DB.prepare(
+          `INSERT OR REPLACE INTO node_group_nodes (group_id, node_key, position, name_override, enabled, added_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(id, s.node_key, s.position ?? index, s.name_override ?? null, s.enabled === false ? 0 : 1, now, now),
+      )
+    }
+  }
+
+  const affected = new Set<number>([existing.profile_id, nextProfileId])
+  for (const pid of affected) {
+    statements.push(bumpProfileRevision(env, pid, now))
+  }
+  await env.DB.batch(statements)
+  return { affectedProfileIds: [...affected] }
 }
 
-async function replaceGroupBindings(
+export async function reorderNodeGroups(
   env: Env,
-  groupId: number,
   profileId: number,
-  members: { node_key: string; position: number }[],
-  refs: number[],
+  groupIds: number[],
 ): Promise<void> {
   const now = Date.now()
-  const statements: D1PreparedStatement[] = [
-    env.DB.prepare('DELETE FROM proxy_group_nodes WHERE group_id = ?').bind(groupId),
-    env.DB.prepare('DELETE FROM proxy_group_refs WHERE group_id = ?').bind(groupId),
-  ]
-  for (const m of members) {
+  const statements: D1PreparedStatement[] = []
+  groupIds.forEach((gid, index) => {
     statements.push(
-      env.DB.prepare('INSERT OR REPLACE INTO proxy_group_nodes (group_id, node_key, position) VALUES (?, ?, ?)').bind(
-        groupId,
-        m.node_key,
-        m.position,
+      env.DB.prepare('UPDATE node_groups SET position = ?, updated_at = ? WHERE id = ? AND profile_id = ?').bind(
+        index,
+        now,
+        gid,
+        profileId,
       ),
     )
-  }
-  for (const [i, ref] of refs.entries()) {
-    if (ref === groupId) continue
-    statements.push(
-      env.DB.prepare('INSERT OR REPLACE INTO proxy_group_refs (group_id, target_group_id, position) VALUES (?, ?, ?)').bind(
-        groupId,
-        ref,
-        i,
-      ),
-    )
-  }
+  })
   statements.push(bumpProfileRevision(env, profileId, now))
   await env.DB.batch(statements)
 }
 
-export async function deleteGroup(env: Env, id: number, profileId: number): Promise<void> {
+export async function deleteNodeGroup(env: Env, id: number): Promise<number | null> {
+  const existing = await getNodeGroup(env, id)
+  if (!existing) return null
   await env.DB.batch([
-    env.DB.prepare('DELETE FROM proxy_groups WHERE id = ?').bind(id),
-    env.DB.prepare('DELETE FROM proxy_group_refs WHERE target_group_id = ?').bind(id),
-    bumpProfileRevision(env, profileId, Date.now()),
+    env.DB.prepare('DELETE FROM node_groups WHERE id = ?').bind(id),
+    bumpProfileRevision(env, existing.profile_id, Date.now()),
   ])
+  return existing.profile_id
 }
 
 // ---------------------------------------------------------------------------
 // settings（KV 形式的可在线修改配置）
 // ---------------------------------------------------------------------------
 
-/** 站点名称的 settings 键 */
 export const SETTING_SITE_NAME = 'site.name'
 
-/** 站点名称：settings 表优先，其次 Worker 环境变量 APP_NAME，最后回落默认值 */
 export async function resolveAppName(env: Env): Promise<string> {
   const fromDb = await getSetting(env, SETTING_SITE_NAME)
   return fromDb?.trim() || env.APP_NAME?.trim() || 'SubFuse'
 }
 
-/** 读一个明文设置；不存在返回 null */
 export async function getSetting(env: Env, key: string): Promise<string | null> {
   const row = await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first<{ value: string | null }>()
   return row?.value ?? null
 }
 
-/** 读一个加密设置；不存在或空返回 null。密钥未配置时返回 null 而不是抛错 */
 export async function getSecretSetting(env: Env, ring: KeyRing, key: string): Promise<string | null> {
   const row = await env.DB.prepare('SELECT value_enc FROM settings WHERE key = ?')
     .bind(key)
@@ -1200,7 +1181,6 @@ export async function getSecretSetting(env: Env, ring: KeyRing, key: string): Pr
   return open(ring, row.value_enc, { table: 'settings', column: 'value_enc', key })
 }
 
-/** 写一个明文设置（null / 空串 → 删掉该行，避免留下空值让人以为设过了） */
 export async function setSetting(env: Env, key: string, value: string | null): Promise<void> {
   const trimmed = value?.trim() ?? ''
   if (!trimmed) {
@@ -1215,7 +1195,6 @@ export async function setSetting(env: Env, key: string, value: string | null): P
     .run()
 }
 
-/** 写一个加密设置（null / 空串 → 删掉该行） */
 export async function setSecretSetting(env: Env, ring: KeyRing, key: string, value: string | null): Promise<void> {
   const trimmed = value?.trim() ?? ''
   if (!trimmed) {

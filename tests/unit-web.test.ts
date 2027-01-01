@@ -145,28 +145,20 @@ describe('DOM 安全与可访问性护栏', () => {
     }
   })
 
-  test('可点击容器带 role=button 的摘要行有键盘入口', () => {
-    const groups = sourceFiles.find(([file]) => file.endsWith('views/groups.ts'))?.[1] ?? ''
-    expect(groups).toContain("role: 'button'")
-    expect(groups).toContain('keydown')
-    expect(groups).toContain('aria-expanded')
-  })
-
-  test('订阅节点绑定面板具备完整可访问性（折叠摘要 + 键盘入口）', () => {
-    const panel = sourceFiles.find(([file]) => file.endsWith('views/profile-nodes.ts'))?.[1] ?? ''
+  test('节点分组视图具备完整可访问性（折叠摘要 + 键盘入口 + 启停透传）', () => {
+    const panel = sourceFiles.find(([file]) => file.endsWith('views/node-groups.ts'))?.[1] ?? ''
     expect(panel).toContain("role: 'button'")
     expect(panel).toContain('keydown')
     expect(panel).toContain('aria-expanded')
     expect(panel).toContain('aria-controls')
-    // 写入走 PUT /api/profiles/:id/nodes，并透传 enabled
-    expect(panel).toContain('/nodes')
+    expect(panel).toContain('/api/node-groups')
     expect(panel).toContain('enabled: meta.enabled')
   })
 
   test('可折叠区的展开状态放在 App 层（reload 会整页重渲染）', () => {
     const app = sourceFiles.find(([file]) => file.endsWith('web/src/app.ts') || file.endsWith('/app.ts'))?.[1] ?? ''
-    expect(app).toContain('SubscriptionsViewState')
-    expect(app).toContain('expandedPanels')
+    expect(app).toContain('NodeGroupsViewState')
+    expect(app).toContain('expandedGroups')
   })
 
   test('图标按钮与图标 svg 都是装饰性的（aria-hidden）', () => {

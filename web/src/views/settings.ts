@@ -23,7 +23,7 @@ export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTM
     const { turnstile } = settings
 
     const siteName = textInput(settings.site_name, 'SubFuse')
-    const enabled = switchField('启用登录人机验证', turnstile.enabled, () => undefined, {
+    const enabled = switchField('启用', turnstile.enabled, () => undefined, {
       id: 'turnstile-enabled',
     })
     const enabledInput = enabled.querySelector<HTMLInputElement>('input[type=checkbox]')
@@ -126,13 +126,13 @@ export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTM
         'div',
         { class: 'settings-section' },
         el('h2', { class: 'settings-title', text: 'Cloudflare Turnstile' }),
-        turnstileBar,
         el(
           'div',
           { class: 'form-grid form-grid-2' },
           field({ label: 'Site Key' }, siteKey),
           field({ label: 'Secret Key' }, secret),
         ),
+        turnstileBar,
         statusHost,
       ),
       errorHost,

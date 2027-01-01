@@ -16,7 +16,7 @@ import {
   writeNegativeCache,
 } from '../cache'
 import { buildSubscriptionHeaders } from './headers'
-import { DEFAULT_SUBSCRIPTION_TARGET, detectTargetFromUa, parseMode } from './ua'
+import { DEFAULT_SUBSCRIPTION_TARGET, detectTargetFromUa } from './ua'
 import { SUB_CREDENTIAL_POLICY, SUB_IP_POLICY, consumeRateLimit } from '../rate-limit'
 import { clientIp } from '../http'
 import { buildRender, variantKey, type BuildResult } from './build'
@@ -24,7 +24,6 @@ import { readArtifact, writeArtifact } from '../artifact'
 
 export interface SubParams {
   target?: string | null
-  mode?: string | null
   format?: string | null
   ua?: string | null
 }
@@ -79,10 +78,9 @@ async function serveProfile(
 ): Promise<Response> {
   const waitUntil = opts.waitUntil
   const wantsB64 = params.format === 'b64'
-  const target = wantsB64 ? 'uri' : resolveTarget(bundle, params)
-  const mode = wantsB64 ? 'full' : parseMode(params.mode ?? null) ?? bundle.template_mode
+  const target = wantsB64 ? 'uri' : resolveTarget(params)
 
-  const variant = variantKey(target, mode)
+  const variant = variantKey(target)
   const cacheKey = `${CACHE_ORIGIN}/sub/v1/p${bundle.id}/r${bundle.revision}/${variant}/${credHash}`
 
   if (cache) {
@@ -94,6 +92,7 @@ async function serveProfile(
   let built: BuildResult | { ok: false }
   let artifactHit = false
   if (artifact) {
+    artifactHit = true
     built = {
       ok: true,
       contentType: artifact.content_type,
@@ -101,23 +100,32 @@ async function serveProfile(
       filtered: artifact.filtered,
       warnings: artifact.warnings,
       nodeCount: artifact.node_count,
+      groupCount: 0,
       etag: artifact.etag ?? `W/"${shortHash(artifact.content)}"`,
     }
-    artifactHit = true
   } else {
-    built = await buildRender(env, ring, bundle, target, mode)
-    if (built.ok && variant === variantKey(DEFAULT_SUBSCRIPTION_TARGET, bundle.template_mode)) {
-      const payload = {
-        content_type: built.contentType,
-        content: built.content,
-        filtered: built.filtered,
-        warnings: built.warnings,
-        node_count: built.nodeCount,
-        etag: built.etag,
-      }
-      const task = writeArtifact(env, ring, bundle.id, bundle.revision, variant, payload).then(() => undefined)
-      if (waitUntil) waitUntil(task)
-      else void task.catch(() => undefined)
+    const started = Date.now()
+    built = await buildRender(env, ring, bundle, target)
+    const buildMs = Date.now() - started
+    if (built.ok && variant === variantKey(DEFAULT_SUBSCRIPTION_TARGET)) {
+      const backfill = writeArtifact(
+        env,
+        ring,
+        bundle.id,
+        bundle.revision,
+        variant,
+        {
+          content_type: built.contentType,
+          content: built.content,
+          filtered: built.filtered,
+          warnings: built.warnings,
+          node_count: built.nodeCount,
+          etag: built.etag,
+        },
+        buildMs,
+      )
+      if (waitUntil) waitUntil(backfill)
+      else await backfill
     }
   }
   if (!built.ok) return notFound()
@@ -159,7 +167,7 @@ function matchesEtag(ifNoneMatch: string, etag: string): boolean {
     .some((candidate) => candidate === '*' || candidate === normalize(etag))
 }
 
-function resolveTarget(_bundle: ProfileBundle, params: SubParams): string {
+function resolveTarget(params: SubParams): string {
   if (params.target) return params.target.toLowerCase()
   const fromUa = detectTargetFromUa(params.ua)
   return fromUa ?? DEFAULT_SUBSCRIPTION_TARGET

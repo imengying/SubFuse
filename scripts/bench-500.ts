@@ -78,17 +78,21 @@ async function main(): Promise<void> {
   const keys = nodesBody.nodes.map((n) => n.node_key)
   const profileRes = await call('/api/profiles', {
     method: 'POST',
-    body: JSON.stringify({ name: 'bench500' }),
+    body: JSON.stringify({ name: 'bench500', node_keys: [] }),
   })
   const profileId = ((await profileRes.json()) as { id: number }).id
   const list = (await (await call('/api/profiles')).json()) as { profiles: { id: number; token: string }[] }
   const token = list.profiles.find((p) => p.id === profileId)!.token
 
-  // 绑定 500 节点（这一步会顺带预生成产物）
+  // 创建分组并绑定 500 节点（这一步会顺带预生成产物）
   const bindStart = performance.now()
-  const bound = await call(`/api/profiles/${profileId}/nodes`, {
-    method: 'PUT',
-    body: JSON.stringify({ selections: keys.map((key, index) => ({ node_key: key, position: index })) }),
+  const bound = await call('/api/node-groups', {
+    method: 'POST',
+    body: JSON.stringify({
+      profile_id: profileId,
+      name: 'bench500',
+      selections: keys.map((key, index) => ({ node_key: key, position: index })),
+    }),
   })
   await bound.arrayBuffer()
   const bindMs = performance.now() - bindStart

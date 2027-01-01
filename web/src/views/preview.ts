@@ -1,4 +1,4 @@
-/** 生成配置（预览）：选择订阅与目标客户端，局部原地刷新输出，不整页重绘、不闪烁。 */
+/** 配置预览：选择订阅与目标客户端，局部原地刷新完整配置输出，不整页重绘、不闪烁。 */
 import { el, ICONS } from '../ui/dom'
 import { badge, button, segmented } from '../ui/components'
 import { card } from '../ui/parts'
@@ -18,7 +18,6 @@ const TARGETS = [
 export interface PreviewState {
   profileId: number | null
   target: string
-  mode: 'full' | 'nodes'
   result: PreviewResult | null
   error: string | null
   loading: boolean
@@ -39,7 +38,7 @@ export function renderPreview(
   }
 
   const bodyHost = el('div', { class: 'stack preview-body' })
-  // 持久复用的结果区元素：切换内核/模式时只更新文本与徽标，避免销毁 <pre> 引起屏闪与高度塌陷
+  // 持久复用的结果区元素：切换客户端时只更新文本与徽标，避免销毁 <pre> 引起屏闪与高度塌陷
   let mountedResultRoot: HTMLElement | null = null
   let statsHost: HTMLElement | null = null
   let noticesHost: HTMLElement | null = null
@@ -48,10 +47,10 @@ export function renderPreview(
 
   const syncBusyVisual = (busy: boolean) => {
     bodyHost.classList.toggle('is-refreshing', busy && mountedResultRoot !== null)
-    regenerateButton.disabled = !hasProfiles || busy
-    regenerateButton.setAttribute('aria-busy', busy ? 'true' : 'false')
-    const labelSpan = regenerateButton.querySelector('span')
-    if (labelSpan) labelSpan.textContent = busy ? '生成中…' : '重新生成'
+    refreshButton.disabled = !hasProfiles || busy
+    refreshButton.setAttribute('aria-busy', busy ? 'true' : 'false')
+    const labelSpan = refreshButton.querySelector('span')
+    if (labelSpan) labelSpan.textContent = busy ? '加载中…' : '刷新预览'
   }
 
   const ensureResultShell = (): void => {
@@ -70,7 +69,7 @@ export function renderPreview(
         on: {
           click: async () => {
             const ok = await copyText(view.result?.content ?? '')
-            toast(ok ? '已复制生成结果' : '复制失败', ok ? 'success' : 'danger')
+            toast(ok ? '已复制配置内容' : '复制失败', ok ? 'success' : 'danger')
           },
         },
       }),
@@ -117,13 +116,13 @@ export function renderPreview(
         'div',
         { class: 'empty' },
         el('strong', { text: '还没有订阅链接' }),
-        el('span', { text: '先到「订阅链接」创建一个订阅，再回来预览生成结果。' }),
+        el('span', { text: '先到「订阅链接」创建订阅，再回来预览配置。' }),
       )
       if (navigate) {
         empty.append(
           el('button', {
             class: 'btn btn-primary btn-sm',
-            text: '前往新建订阅',
+            text: '前往订阅链接',
             attrs: { type: 'button' },
             on: { click: () => navigate('subscriptions') },
           }),
@@ -143,7 +142,7 @@ export function renderPreview(
       ensureResultShell()
       statsHost?.replaceChildren(
         badge(`节点 ${view.result.stats.nodes}`, 'primary'),
-        badge(`策略组 ${view.result.stats.groups}`, 'ok'),
+        badge(`分组 ${view.result.stats.groups}`, 'ok'),
         badge(view.result.content_type, 'default'),
       )
 
@@ -161,7 +160,7 @@ export function renderPreview(
         )
       }
       if (view.result.warnings.length > 0) {
-        notices.push(el('div', { class: 'note note-warning', text: `告警：${view.result.warnings.slice(0, 3).join('；')}` }))
+        notices.push(el('div', { class: 'note note-warning', text: `提示：${view.result.warnings.slice(0, 3).join('；')}` }))
       }
       if (noticesHost) {
         noticesHost.replaceChildren(...notices)
@@ -180,7 +179,7 @@ export function renderPreview(
     }
 
     mountedResultRoot = null
-    bodyHost.replaceChildren(el('div', { class: 'muted text-sm', text: '点击「重新生成」查看当前订阅的输出。' }))
+    bodyHost.replaceChildren(el('div', { class: 'muted text-sm', text: '点击「刷新预览」查看当前订阅配置。' }))
   }
 
   const runPreview = async (): Promise<void> => {
@@ -197,7 +196,6 @@ export function renderPreview(
     try {
       const result = await api.post<PreviewResult>(`/api/profiles/${profile.id}/preview`, {
         target: view.target,
-        mode: view.mode,
       })
       if (seq !== reqSeq) return
       view.result = result
@@ -241,23 +239,8 @@ export function renderPreview(
     '目标客户端',
   )
 
-  const modeSegment = segmented(
-    [
-      { value: 'full', label: '完整配置' },
-      { value: 'nodes', label: '仅节点' },
-    ],
-    view.mode,
-    (value) => {
-      const next = value as 'full' | 'nodes'
-      if (view.mode === next) return
-      view.mode = next
-      if (hasProfiles) void runPreview()
-    },
-    '模板模式',
-  )
-
-  const regenerateButton = button({
-    label: '重新生成',
+  const refreshButton = button({
+    label: '刷新预览',
     variant: 'primary',
     iconPath: ICONS.refresh,
     disabled: !hasProfiles,
@@ -269,13 +252,11 @@ export function renderPreview(
     { class: 'toolbar' },
     profileSelect,
     targetSegment,
-    modeSegment,
     el('span', { class: 'spacer' }),
-    regenerateButton,
+    refreshButton,
   )
 
   renderBody()
-  // 首次进入（有订阅且还没有结果）自动生成一次
   if (hasProfiles && !view.loading && !view.result && !view.error && view.profileId !== null) {
     queueMicrotask(() => void runPreview())
   }
@@ -283,6 +264,6 @@ export function renderPreview(
   return el(
     'div',
     { class: 'stack' },
-    card('生成配置', el('div', { class: 'stack' }, toolbar, bodyHost), '实时预览各客户端配置输出'),
+    card('配置预览', el('div', { class: 'stack' }, toolbar, bodyHost), '实时预览各客户端完整配置'),
   )
 }

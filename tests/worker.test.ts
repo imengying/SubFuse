@@ -101,6 +101,7 @@ const SAMPLE_URI_SUB = [
 let sourceId = 0
 let profileId = 0
 let profileToken = ''
+let defaultGroupId = 0
 let nodeKeys: string[] = []
 
 describe('SubFuse Worker 集成链路', () => {
@@ -197,57 +198,42 @@ describe('SubFuse Worker 集成链路', () => {
     await res.arrayBuffer()
   })
 
-  test('创建 Profile 并绑定全部节点', async () => {
+  test('创建 Profile 并通过节点分组绑定节点', async () => {
     const res = await call('/api/profiles', {
       method: 'POST',
       body: JSON.stringify({ name: '我的订阅' }),
     })
     expect(res.status).toBe(201)
-    profileId = (await json(res)).id
+    const created = await json(res)
+    profileId = created.id
+    defaultGroupId = created.default_group_id
 
     const list = await json(await call('/api/profiles'))
     const found = (list.profiles as Json[]).find((p) => p.id === profileId)
     expect(found).toBeTruthy()
     profileToken = String(found?.token ?? '')
 
-    const setNodes = await call(`/api/profiles/${profileId}/nodes`, {
+    const renameDefault = await call(`/api/node-groups/${defaultGroupId}`, {
       method: 'PUT',
       body: JSON.stringify({
+        name: '全部节点',
         selections: nodeKeys.map((key, index) => ({ node_key: key, position: index })),
       }),
     })
-    expect(setNodes.status).toBe(200)
-    await setNodes.arrayBuffer()
-  })
+    expect(renameDefault.status).toBe(200)
+    await renameDefault.arrayBuffer()
 
-  test('策略组：绑定节点 + 引用策略组', async () => {
-    const groupRes = await call(`/api/profiles/${profileId}/groups`, {
+    // 再建一个单节点分组，用于验证多分组渲染与级联清理空组提示
+    const group2 = await call('/api/node-groups', {
       method: 'POST',
       body: JSON.stringify({
-        name: '全部节点',
-        type: 'url-test',
-        position: 0,
-        test_url: 'https://www.gstatic.com/generate_204',
-        interval_seconds: 300,
-        members: nodeKeys.map((key, index) => ({ node_key: key, position: index })),
-        refs: [],
+        profile_id: profileId,
+        name: '优选单点',
+        selections: [{ node_key: nodeKeys[0], position: 0 }],
       }),
     })
-    expect(groupRes.status).toBe(201)
-    const groupId = (await json(groupRes)).id
-
-    const selectRes = await call(`/api/profiles/${profileId}/groups`, {
-      method: 'POST',
-      body: JSON.stringify({
-        name: '选择',
-        type: 'select',
-        position: 1,
-        members: [{ node_key: nodeKeys[0], position: 0 }],
-        refs: [groupId],
-      }),
-    })
-    expect(selectRes.status).toBe(201)
-    await selectRes.arrayBuffer()
+    expect(group2.status).toBe(201)
+    await group2.arrayBuffer()
   })
 
   test('/<token> 默认输出 mihomo YAML 与全套响应头', async () => {
@@ -289,16 +275,6 @@ describe('SubFuse Worker 集成链路', () => {
     expect(cfg.route?.default_domain_resolver).toBe('dns_local')
   })
 
-  test('?mode=nodes 只输出节点', async () => {
-    const res = await call(`/${profileToken}?target=mihomo&mode=nodes`, {
-      headers: { 'user-agent': 'clash-verge/1.7.0' },
-    })
-    expect(res.status).toBe(200)
-    const body = await res.text()
-    expect(body).toContain('proxies:')
-    expect(body).not.toContain('proxy-groups:')
-  })
-
   test('UA 识别 shadowrocket 及 ?format=b64 → base64 订阅', async () => {
     const res = await call(`/${profileToken}`, { headers: { 'user-agent': 'Shadowrocket/2000' } })
     expect(res.status).toBe(200)
@@ -318,12 +294,12 @@ describe('SubFuse Worker 集成链路', () => {
   })
 
   test('缓存命中标记（新缓存 key 需要 revision 推进）', async () => {
-    const first = await call(`/${profileToken}?target=mihomo&mode=full`, {
+    const first = await call(`/${profileToken}?target=mihomo`, {
       headers: { 'user-agent': 'clash-verge/1.7.0' },
     })
     expect(first.status).toBe(200)
     await first.arrayBuffer()
-    const second = await call(`/${profileToken}?target=mihomo&mode=full`, {
+    const second = await call(`/${profileToken}?target=mihomo`, {
       headers: { 'user-agent': 'clash-verge/1.7.0' },
     })
     expect(second.status).toBe(200)
@@ -409,7 +385,7 @@ describe('SubFuse Worker 集成链路', () => {
   test('预览渲染返回 plan 与正文', async () => {
     const res = await call(`/api/profiles/${profileId}/preview`, {
       method: 'POST',
-      body: JSON.stringify({ target: 'mihomo', mode: 'full' }),
+      body: JSON.stringify({ target: 'mihomo' }),
     })
     expect(res.status).toBe(200)
     const payload = await json(res)
@@ -427,7 +403,7 @@ describe('SubFuse Worker 集成链路', () => {
     expect(previewBody.will_delete_nodes).toBe(1)
     expect(previewBody.profiles.length).toBe(1)
     expect(previewBody.profiles[0].removed_nodes).toBe(1)
-    expect(previewBody.profiles[0].emptied_groups).toContain('选择')
+    expect(previewBody.profiles[0].emptied_groups).toContain('优选单点')
 
     const before = (await json(await call(`/api/profiles`))).profiles.find((p: Json) => p.id === profileId)
     const cleanup = await call('/api/cleanup', {
@@ -520,7 +496,7 @@ describe('SubFuse Worker 集成链路', () => {
 
     // 把远端源节点绑定到订阅，再模拟上游端口变化触发「别名继承」（验证外键顺序与绑定迁移）
     const remoteNodes = (await json(await call(`/api/nodes?sourceId=${remoteId}`))).nodes as Json[]
-    const bindRes = await call(`/api/profiles/${profileId}/nodes`, {
+    const bindRes = await call(`/api/node-groups/${defaultGroupId}`, {
       method: 'PUT',
       body: JSON.stringify({
         selections: remoteNodes.map((n, index) => ({ node_key: n.node_key, position: index })),

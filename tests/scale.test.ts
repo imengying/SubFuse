@@ -83,6 +83,7 @@ describe('规模化与预生成产物', () => {
   let sourceId = 0
   let profileId = 0
   let profileToken = ''
+  let defaultGroupId = 0
   let nodeKeys: string[] = []
 
   beforeAll(async () => {
@@ -130,7 +131,7 @@ describe('规模化与预生成产物', () => {
   test('绑定 500 节点后预生成产物落库', async () => {
     const created = await call('/api/profiles', {
       method: 'POST',
-      body: JSON.stringify({ name: '大规模订阅' }),
+      body: JSON.stringify({ name: '大规模订阅', node_keys: [] }),
     })
     expect(created.status).toBe(201)
     profileId = (await json(created)).id
@@ -138,14 +139,16 @@ describe('规模化与预生成产物', () => {
     profileToken = String((list.profiles as Record<string, any>[]).find((p) => p.id === profileId)?.token ?? '')
     expect(profileToken.length).toBeGreaterThan(10)
 
-    const bound = await call(`/api/profiles/${profileId}/nodes`, {
-      method: 'PUT',
+    const groupRes = await call('/api/node-groups', {
+      method: 'POST',
       body: JSON.stringify({
+        profile_id: profileId,
+        name: '全部 500 节点',
         selections: nodeKeys.map((key, index) => ({ node_key: key, position: index })),
       }),
     })
-    expect(bound.status).toBe(200)
-    await bound.arrayBuffer()
+    expect(groupRes.status).toBe(201)
+    defaultGroupId = (await json(groupRes)).id
 
     const artifacts = await db
       .prepare('SELECT profile_id, revision, variant, bytes, node_count FROM rendered_artifacts WHERE profile_id = ?')
@@ -154,7 +157,7 @@ describe('规模化与预生成产物', () => {
     const row = (artifacts.results ?? [])[0]
     expect(row).toBeTruthy()
     expect(row?.node_count).toBe(500)
-    expect(row?.variant).toBe('mihomo:full')
+    expect(row?.variant).toBe('mihomo')
     expect(Number(row?.bytes ?? 0)).toBeGreaterThan(100_000)
   }, 120_000)
 
@@ -177,44 +180,16 @@ describe('规模化与预生成产物', () => {
     expect(sbBody).toContain('"outbounds"')
   }, 120_000)
 
-  test('改订阅设置（template_mode）立即影响输出：revision 必须递增', async () => {
-    const updated = await call(`/api/profiles/${profileId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ template_mode: 'nodes' }),
-    })
-    expect(updated.status).toBe(200)
-    await updated.arrayBuffer()
+  test('新增/删除节点分组递增 revision，旧产物清理并重建', async () => {
+    const before = await json(await call(`/api/node-groups?profileId=${profileId}`))
+    expect((before.groups as unknown[]).length).toBe(1)
 
-    // 预生成产物必须重建为仅节点模式
-    const res = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
-    expect(res.headers.get('x-subfuse-artifact')).toBe('HIT')
-    const body = await res.text()
-    expect(body).toContain('proxies:')
-    expect(body).not.toContain('proxy-groups:')
-
-    // 复原为完整配置模式
-    const restore = await call(`/api/profiles/${profileId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ template_mode: 'full' }),
-    })
-    expect(restore.status).toBe(200)
-    await restore.arrayBuffer()
-  }, 120_000)
-
-  test('改名/改策略组递增 revision 后旧产物不可达并重建', async () => {
-    const before = await json(await call(`/api/profiles/${profileId}/groups`))
-    expect((before.groups as unknown[]).length).toBe(0)
-
-    const groupRes = await call(`/api/profiles/${profileId}/groups`, {
+    const groupRes = await call('/api/node-groups', {
       method: 'POST',
       body: JSON.stringify({
-        name: '自动选路',
-        type: 'url-test',
-        position: 0,
-        test_url: 'https://www.gstatic.com/generate_204',
-        interval_seconds: 300,
-        members: nodeKeys.slice(0, 10).map((key, index) => ({ node_key: key, position: index })),
-        refs: [],
+        profile_id: profileId,
+        name: '精选节点',
+        selections: nodeKeys.slice(0, 10).map((key, index) => ({ node_key: key, position: index })),
       }),
     })
     expect(groupRes.status).toBe(201)
@@ -224,18 +199,18 @@ describe('规模化与预生成产物', () => {
       .prepare('SELECT revision FROM rendered_artifacts WHERE profile_id = ?')
       .bind(profileId)
       .all<{ revision: number }>()
-    // 只保留当前 revision 的产物（pruneArtifacts），且新产物含策略组
     expect((artifacts.results ?? []).length).toBe(1)
 
     const res = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
     const body = await res.text()
     expect(res.headers.get('x-subfuse-artifact')).toBe('HIT')
-    expect(body).toContain('proxy-groups')
-    expect(body).toContain('自动选路')
+    expect(body).toContain('proxy-groups:')
+    expect(body).toContain('精选节点')
 
-    const del = await call(`/api/groups/${groupId}`, { method: 'DELETE' })
+    const del = await call(`/api/node-groups/${groupId}`, { method: 'DELETE' })
     expect(del.status).toBe(200)
     await del.arrayBuffer()
+    expect(defaultGroupId).toBeGreaterThan(0)
   }, 120_000)
 
   test('预览接口也能处理 500 节点', async () => {

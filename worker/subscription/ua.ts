@@ -37,8 +37,3 @@ export function isBrowserUa(ua: string | null | undefined): boolean {
   return lower.includes('mozilla/') || lower.includes('chrome/') || lower.includes('safari/')
     || lower.includes('firefox/') || lower.includes('edge/') || lower.includes('opera/')
 }
-
-export function parseMode(value: string | null): 'full' | 'nodes' | null {
-  if (value === 'full' || value === 'nodes') return value
-  return null
-}

@@ -1,7 +1,7 @@
 //! sing-box 1.14+ 渲染器：
 //! - 新版带 `type` 的 DNS 服务器（含 `local` 引导解析 + `route.default_domain_resolver` 防代理域名解析环）
 //! - WireGuard 统一输出为顶层 `endpoints`（legacy wireguard outbound 已在 1.13 移除）
-//! - 原生支持 AnyTLS、REALITY、uTLS、ECH；策略组使用 `selector` / `urltest` 并将 `DIRECT` 归一为 `direct`
+//! - 原生支持 AnyTLS、REALITY、uTLS、ECH；节点分组输出为 `selector` 并将 `DIRECT` 归一为 `direct`
 
 use crate::ir::{NodeIR, Tls, Transport};
 use crate::resolve::PlanResponse;
@@ -331,11 +331,6 @@ fn normalize_tag(name: &str) -> String {
 }
 
 fn group_outbound(g: &crate::resolve::ResolvedGroup) -> Value {
-    // sing-box 只有 selector 与 urltest
-    let outbound_type = match g.group_type.as_str() {
-        "url-test" | "fallback" | "load-balance" => "urltest",
-        _ => "selector",
-    };
     let mut proxies: Vec<String> = Vec::with_capacity(g.proxies.len());
     for p in &g.proxies {
         let tag = normalize_tag(p);
@@ -343,22 +338,15 @@ fn group_outbound(g: &crate::resolve::ResolvedGroup) -> Value {
             proxies.push(tag);
         }
     }
-    let mut m = Map::new();
-    m.insert("type".into(), json!(outbound_type));
-    m.insert("tag".into(), json!(g.name));
-    m.insert("outbounds".into(), json!(proxies));
-    if outbound_type == "urltest" {
-        m.insert(
-            "url".into(),
-            json!(g.test_url.clone().unwrap_or_else(|| "http://www.gstatic.com/generate_204".into())),
-        );
-        m.insert("interval".into(), json!(format!("{}s", g.interval.unwrap_or(300))));
-    }
-    Value::Object(m)
+    json!({
+        "type": "selector",
+        "tag": g.name,
+        "outbounds": proxies,
+    })
 }
 
-/// 渲染完整 sing-box 1.14+ 配置（mode=full）或节点列表（mode=nodes）。
-pub fn render_singbox(plan: &PlanResponse, mode: &str) -> Value {
+/// 渲染完整 sing-box 1.14+ 配置。
+pub fn render_singbox(plan: &PlanResponse) -> Value {
     let mut outbounds: Vec<Value> = Vec::new();
     let mut endpoints: Vec<Value> = Vec::new();
     for n in &plan.nodes {
@@ -373,15 +361,6 @@ pub fn render_singbox(plan: &PlanResponse, mode: &str) -> Value {
     }
     if !outbounds.iter().any(|o| o.get("tag").and_then(|v| v.as_str()) == Some("direct")) {
         outbounds.push(json!({"type": "direct", "tag": "direct"}));
-    }
-    if mode == "nodes" {
-        if endpoints.is_empty() {
-            return Value::Array(outbounds);
-        }
-        return json!({
-            "endpoints": endpoints,
-            "outbounds": outbounds,
-        });
     }
 
     let first_group = plan
@@ -426,8 +405,8 @@ pub fn render_singbox(plan: &PlanResponse, mode: &str) -> Value {
 }
 
 /// 完整渲染入口，返回格式化 JSON 文本。
-pub fn render_singbox_text(plan: &PlanResponse, mode: &str) -> String {
-    let value = render_singbox(plan, mode);
+pub fn render_singbox_text(plan: &PlanResponse) -> String {
+    let value = render_singbox(plan);
     serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".into())
 }
 
@@ -517,7 +496,7 @@ mod tests {
             ..Default::default()
         };
         let p = plan_with(n);
-        let v = render_singbox(&p, "full");
+        let v = render_singbox(&p);
         assert_eq!(v["dns"]["servers"][0]["tag"], "dns_local");
         assert_eq!(v["dns"]["servers"][0]["type"], "local");
         assert_eq!(v["dns"]["servers"][1]["tag"], "dns_proxy");
@@ -543,21 +522,6 @@ mod tests {
     }
 
     #[test]
-    fn nodes_mode_returns_array() {
-        let n = NodeIR {
-            name: "T".into(),
-            protocol: "trojan".into(),
-            server: "example.com".into(),
-            port: 443,
-            password: "pw".into(),
-            ..Default::default()
-        };
-        let p = plan_with(n);
-        let v = render_singbox(&p, "nodes");
-        assert!(v.is_array());
-    }
-
-    #[test]
     fn wireguard_uses_endpoints_without_double_cidr() {
         let n = NodeIR {
             name: "W".into(),
@@ -570,7 +534,7 @@ mod tests {
             ..Default::default()
         };
         assert!(outbound_for(&n).is_none());
-        let full = render_singbox(&plan_with(n), "full");
+        let full = render_singbox(&plan_with(n));
         assert_eq!(full["endpoints"][0]["type"], "wireguard");
         assert_eq!(full["endpoints"][0]["address"][0], "192.0.2.2/32");
         assert_eq!(full["endpoints"][0]["peers"][0]["address"], "example.com");

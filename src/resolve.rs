@@ -1,4 +1,4 @@
-//! Profile 解析：合并、消歧、命名、能力过滤、策略组求解、空组兜底。
+//! Profile 解析：合并、消歧、能力过滤、节点分组求解、空组兜底。
 
 use crate::capability::{Target, check_support};
 use crate::ir::NodeIR;
@@ -9,8 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(default)]
 pub struct ProfileSpec {
     pub name: String,
-    /// full | nodes
-    pub mode: String,
     pub target: String,
 }
 
@@ -18,7 +16,6 @@ impl Default for ProfileSpec {
     fn default() -> Self {
         ProfileSpec {
             name: String::new(),
-            mode: "full".into(),
             target: "mihomo".into(),
         }
     }
@@ -43,38 +40,15 @@ pub struct Selection {
     pub name_override: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-#[serde(default)]
-pub struct GroupMemberRef {
-    pub node_key: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-#[serde(default)]
-pub struct GroupFilters {
-    pub sources: Vec<String>,
-    pub regions: Vec<String>,
-    pub include: Vec<String>,
-    pub exclude: Vec<String>,
-}
-
+/// 节点分组规格（有序、显式成员列表）。
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct GroupSpec {
     pub id: i64,
     pub name: String,
-    #[serde(rename = "type")]
-    pub group_type: String,
     pub position: i32,
-    pub test_url: Option<String>,
-    pub interval: Option<u32>,
-    pub strategy: Option<String>,
-    pub lazy: bool,
-    pub filters: GroupFilters,
     #[serde(default)]
     pub members: Vec<String>,
-    #[serde(default)]
-    pub refs: Vec<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -90,13 +64,7 @@ pub struct PlanRequest {
 #[serde(default)]
 pub struct ResolvedGroup {
     pub name: String,
-    #[serde(rename = "type")]
-    pub group_type: String,
     pub proxies: Vec<String>,
-    pub test_url: Option<String>,
-    pub interval: Option<u32>,
-    pub strategy: Option<String>,
-    pub lazy: bool,
     pub fallback_used: bool,
 }
 
@@ -157,7 +125,6 @@ pub struct RenderStats {
     pub groups: u32,
 }
 
-
 /// 确定性消歧：重名时追加 ` [来源]`，仍冲突再追加 ` #2` 递增。
 pub fn resolve_unique_names<'a>(
     items: impl Iterator<Item = (&'a str, &'a str)>,
@@ -196,13 +163,17 @@ pub fn plan(req: &PlanRequest) -> PlanResponse {
     let node_map: BTreeMap<&str, &NodeSource> =
         req.nodes.iter().map(|n| (n.node_key.as_str(), n)).collect();
 
-    // 按 selections 顺序选出节点，并做能力过滤
+    // 按 selections 顺序去重选出节点，并做能力过滤
     let mut selections: Vec<&Selection> = req.selections.iter().collect();
     selections.sort_by_key(|s| s.position);
 
     let mut filtered: Vec<FilteredNode> = Vec::new();
     let mut chosen: Vec<(&NodeSource, Option<String>)> = Vec::new();
+    let mut seen_keys: BTreeSet<&str> = BTreeSet::new();
     for sel in selections {
+        if !seen_keys.insert(sel.node_key.as_str()) {
+            continue;
+        }
         let Some(node) = node_map.get(sel.node_key.as_str()) else {
             warnings.push(format!("选中节点不存在: {}", sel.node_key));
             continue;
@@ -249,8 +220,7 @@ pub fn plan(req: &PlanRequest) -> PlanResponse {
         });
     }
 
-    // 策略组求解
-    let groups = resolve_groups(&req.groups, &nodes, &name_by_key, target, &mut warnings);
+    let groups = resolve_groups(&req.groups, &nodes, &name_by_key, &mut warnings);
 
     PlanResponse {
         ok: true,
@@ -265,15 +235,34 @@ fn resolve_groups(
     group_specs: &[GroupSpec],
     nodes: &[ResolvedNode],
     name_by_key: &BTreeMap<String, String>,
-    target: Target,
     warnings: &mut Vec<String>,
 ) -> Vec<ResolvedGroup> {
-    // 组名唯一化（组名冲突时追加序号）
+    if group_specs.is_empty() {
+        if nodes.is_empty() {
+            return vec![ResolvedGroup {
+                name: "选择".into(),
+                proxies: vec!["DIRECT".into()],
+                fallback_used: true,
+            }];
+        }
+        let mut proxies: Vec<String> = nodes.iter().map(|n| n.name.clone()).collect();
+        proxies.push("DIRECT".into());
+        return vec![ResolvedGroup {
+            name: "选择".into(),
+            proxies,
+            fallback_used: false,
+        }];
+    }
+
+    let mut sorted: Vec<&GroupSpec> = group_specs.iter().collect();
+    sorted.sort_by_key(|g| (g.position, g.id));
+
+    // 组名唯一化
     let mut used: BTreeSet<String> = BTreeSet::new();
-    let mut group_names: BTreeMap<i64, String> = BTreeMap::new();
-    for g in group_specs {
+    let mut resolved: Vec<ResolvedGroup> = Vec::with_capacity(sorted.len());
+    for g in &sorted {
         let base = if g.name.trim().is_empty() {
-            format!("Group{}", g.id)
+            format!("分组 {}", g.id)
         } else {
             g.name.trim().to_string()
         };
@@ -284,191 +273,60 @@ fn resolve_groups(
             name = format!("{base} {n}");
         }
         used.insert(name.clone());
-        group_names.insert(g.id, name);
-    }
 
-    let mut out: Vec<ResolvedGroup> = Vec::new();
-    let mut resolved_by_id: BTreeMap<i64, ResolvedGroup> = BTreeMap::new();
-
-    let mut sorted: Vec<&GroupSpec> = group_specs.iter().collect();
-    sorted.sort_by_key(|g| g.position);
-
-    // 先解析所有显式成员 + 过滤成员（不含 refs），再按顺序插入 refs
-    for g in &sorted {
         let mut proxies: Vec<String> = Vec::new();
         let mut seen: BTreeSet<String> = BTreeSet::new();
-        let push = |name: String, proxies: &mut Vec<String>, seen: &mut BTreeSet<String>| {
-            if seen.insert(name.clone()) {
-                proxies.push(name);
-            }
-        };
-
-        // 过滤规则：按来源/地区/关键词
-        for node in nodes {
-            if !g.filters.sources.is_empty()
-                && !g.filters.sources.iter().any(|s| s == "*" || s == &node.source_name || s == &node.source_id_str)
-            {
-                continue;
-            }
-            if !g.filters.regions.is_empty() {
-                let code = crate::naming::extract_region_code(&node.name);
-                if code.is_empty() || !g.filters.regions.iter().any(|r| r.eq_ignore_ascii_case(&code)) {
-                    continue;
-                }
-            }
-            if !g.filters.include.is_empty()
-                && !g.filters.include.iter().any(|kw| node.name.to_lowercase().contains(&kw.to_lowercase()))
-            {
-                continue;
-            }
-            if !g.filters.exclude.is_empty()
-                && g.filters.exclude.iter().any(|kw| node.name.to_lowercase().contains(&kw.to_lowercase()))
-            {
-                continue;
-            }
-            if g.filters.sources.is_empty()
-                && g.filters.regions.is_empty()
-                && g.filters.include.is_empty()
-                && g.filters.exclude.is_empty()
-            {
-                continue;
-            }
-            push(node.name.clone(), &mut proxies, &mut seen);
-        }
-
-        // 显式成员
         for key in &g.members {
-            if let Some(name) = name_by_key.get(key) {
-                push(name.clone(), &mut proxies, &mut seen);
+            if let Some(node_name) = name_by_key.get(key)
+                && seen.insert(node_name.clone())
+            {
+                proxies.push(node_name.clone());
             }
         }
-
-        let group = ResolvedGroup {
-            name: group_names.get(&g.id).cloned().unwrap_or_else(|| g.name.clone()),
-            group_type: normalize_group_type(&g.group_type),
+        let mut fallback_used = false;
+        if proxies.is_empty() {
+            proxies.push("DIRECT".into());
+            fallback_used = true;
+            warnings.push(format!("分组 {name} 无可用节点，已回退 DIRECT"));
+        }
+        resolved.push(ResolvedGroup {
+            name,
             proxies,
-            test_url: g.test_url.clone(),
-            interval: g.interval,
-            strategy: g.strategy.clone(),
-            lazy: g.lazy,
-            fallback_used: false,
-        };
-        let _ = target;
-        resolved_by_id.insert(g.id, group.clone());
-        out.push(group);
-    }
-
-    // 组间引用：按顺序把被引用组的名字插到引用组里（去重 + 循环引用拦截）
-    let mut out_by_id: BTreeMap<i64, usize> = BTreeMap::new();
-    for (idx, g) in sorted.iter().enumerate() {
-        out_by_id.insert(g.id, idx);
-    }
-    let mut ref_edges: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
-    for g in &sorted {
-        let Some(&idx) = out_by_id.get(&g.id) else {
-            continue;
-        };
-        for ref_id in &g.refs {
-            let Some(ref_name) = group_names.get(ref_id) else {
-                warnings.push(format!("策略组 {} 引用了不存在的组 {}", g.name, ref_id));
-                continue;
-            };
-            if *ref_id == g.id || can_reach(&ref_edges, *ref_id, g.id) {
-                warnings.push(format!("策略组 {} 存在循环引用，已忽略 {}", g.name, ref_name));
-                continue;
-            }
-            ref_edges.entry(g.id).or_default().push(*ref_id);
-            let group = &mut out[idx];
-            if !group.proxies.contains(ref_name) {
-                group.proxies.push(ref_name.clone());
-            }
-        }
-    }
-
-    // 空组兜底：迭代剔除指向空组的引用，最终仍为空的组回退 DIRECT
-    let names: BTreeSet<String> = out.iter().map(|g| g.name.clone()).collect();
-    loop {
-        let empty_names: BTreeSet<String> = out
-            .iter()
-            .filter(|g| g.proxies.is_empty())
-            .map(|g| g.name.clone())
-            .collect();
-        let mut changed = false;
-        for g in out.iter_mut() {
-            let before = g.proxies.len();
-            g.proxies.retain(|p| !(names.contains(p) && empty_names.contains(p)) && p != &g.name);
-            if g.proxies.len() != before {
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    // 引用的空组被剔除后，顶层组若也空了 → 兜底 DIRECT
-    for g in out.iter_mut() {
-        if g.proxies.is_empty() {
-            g.proxies.push("DIRECT".to_string());
-            g.fallback_used = true;
-            warnings.push(format!("策略组 {} 无可选节点，已回退 DIRECT", g.name));
-        }
-    }
-    // 完全没有任何组时，生成一个兜底组
-    if out.is_empty() && !nodes.is_empty() {
-        let mut proxies: Vec<String> = nodes.iter().map(|n| n.name.clone()).collect();
-        proxies.push("DIRECT".into());
-        out.push(ResolvedGroup {
-            name: "选择".into(),
-            group_type: "select".into(),
-            proxies,
-            test_url: None,
-            interval: None,
-            strategy: None,
-            lazy: false,
-            fallback_used: false,
-        });
-    } else if out.is_empty() {
-        out.push(ResolvedGroup {
-            name: "选择".into(),
-            group_type: "select".into(),
-            proxies: vec!["DIRECT".into()],
-            test_url: None,
-            interval: None,
-            strategy: None,
-            lazy: false,
-            fallback_used: true,
+            fallback_used,
         });
     }
 
+    // 单分组：直接附带 DIRECT，无需再套一层顶层选择组
+    if resolved.len() == 1 {
+        let only = &mut resolved[0];
+        if !only.proxies.iter().any(|p| p == "DIRECT") {
+            only.proxies.push("DIRECT".into());
+        }
+        return resolved;
+    }
+
+    // 多分组：生成顶层「选择」组按顺序引用全部节点分组，便于客户端自由切换
+    let mut top_name = if used.contains("选择") {
+        "节点选择".to_string()
+    } else {
+        "选择".to_string()
+    };
+    let mut suffix = 1;
+    while used.contains(&top_name) {
+        suffix += 1;
+        top_name = format!("节点选择 {suffix}");
+    }
+    let mut top_proxies: Vec<String> = resolved.iter().map(|g| g.name.clone()).collect();
+    top_proxies.push("DIRECT".into());
+
+    let mut out = Vec::with_capacity(resolved.len() + 1);
+    out.push(ResolvedGroup {
+        name: top_name,
+        proxies: top_proxies,
+        fallback_used: false,
+    });
+    out.extend(resolved);
     out
-}
-
-fn can_reach(edges: &BTreeMap<i64, Vec<i64>>, start: i64, goal: i64) -> bool {
-    let mut stack = vec![start];
-    let mut visited = BTreeSet::new();
-    while let Some(curr) = stack.pop() {
-        if curr == goal {
-            return true;
-        }
-        if !visited.insert(curr) {
-            continue;
-        }
-        if let Some(nexts) = edges.get(&curr) {
-            for &n in nexts {
-                stack.push(n);
-            }
-        }
-    }
-    false
-}
-
-fn normalize_group_type(t: &str) -> String {
-    match t.trim().to_lowercase().as_str() {
-        "url-test" | "urltest" => "url-test".into(),
-        "fallback" => "fallback".into(),
-        "load-balance" | "loadbalance" => "load-balance".into(),
-        _ => "select".into(),
-    }
 }
 
 #[cfg(test)]
@@ -555,9 +413,8 @@ mod tests {
             groups: vec![GroupSpec {
                 id: 1,
                 name: "空组".into(),
-                group_type: "select".into(),
                 position: 0,
-                ..Default::default()
+                members: vec![],
             }],
         };
         let p = plan(&req);
@@ -567,38 +424,53 @@ mod tests {
     }
 
     #[test]
-    fn group_binding_and_refs_ordered() {
+    fn single_node_group_emits_directly_with_direct() {
         let req = PlanRequest {
             profile: ProfileSpec::default(),
-            nodes: vec![node("k1", "A", "vless")],
+            nodes: vec![node("k1", "HK-1", "vless")],
             selections: vec![sel("k1", 0)],
+            groups: vec![GroupSpec {
+                id: 1,
+                name: "香港节点".into(),
+                position: 0,
+                members: vec!["k1".into()],
+            }],
+        };
+        let p = plan(&req);
+        assert_eq!(p.groups.len(), 1);
+        assert_eq!(p.groups[0].name, "香港节点");
+        assert_eq!(p.groups[0].proxies, vec!["HK-1".to_string(), "DIRECT".to_string()]);
+    }
+
+    #[test]
+    fn multiple_node_groups_ordered_under_top_selector() {
+        let req = PlanRequest {
+            profile: ProfileSpec::default(),
+            nodes: vec![node("k1", "HK-1", "vless"), node("k2", "JP-1", "vless")],
+            selections: vec![sel("k2", 0), sel("k1", 1)],
             groups: vec![
                 GroupSpec {
                     id: 1,
-                    name: "主选择".into(),
-                    group_type: "select".into(),
-                    position: 0,
-                    refs: vec![2],
-                    ..Default::default()
+                    name: "香港".into(),
+                    position: 1,
+                    members: vec!["k1".into()],
                 },
                 GroupSpec {
                     id: 2,
-                    name: "自动".into(),
-                    group_type: "url-test".into(),
-                    position: 1,
-                    members: vec!["k1".into()],
-                    test_url: Some("http://example.com/generate_204".into()),
-                    interval: Some(300),
-                    ..Default::default()
+                    name: "日本".into(),
+                    position: 0,
+                    members: vec!["k2".into()],
                 },
             ],
         };
         let p = plan(&req);
-        let main = p.groups.iter().find(|g| g.name == "主选择").unwrap();
-        assert_eq!(main.proxies, vec!["自动".to_string()]);
-        let auto = p.groups.iter().find(|g| g.name == "自动").unwrap();
-        assert_eq!(auto.proxies, vec!["A".to_string()]);
-        assert_eq!(auto.group_type, "url-test");
+        assert_eq!(p.groups.len(), 3);
+        assert_eq!(p.groups[0].name, "选择");
+        assert_eq!(p.groups[0].proxies, vec!["日本".to_string(), "香港".to_string(), "DIRECT".to_string()]);
+        assert_eq!(p.groups[1].name, "日本");
+        assert_eq!(p.groups[1].proxies, vec!["JP-1".to_string()]);
+        assert_eq!(p.groups[2].name, "香港");
+        assert_eq!(p.groups[2].proxies, vec!["HK-1".to_string()]);
     }
 
     #[test]
@@ -612,38 +484,5 @@ mod tests {
         let p = plan(&req);
         assert_eq!(p.groups.len(), 1);
         assert_eq!(p.groups[0].proxies, vec!["DIRECT".to_string()]);
-    }
-
-    #[test]
-    fn cyclic_group_refs_are_broken_with_warning() {
-        let req = PlanRequest {
-            profile: ProfileSpec::default(),
-            nodes: vec![node("k1", "A", "vless")],
-            selections: vec![sel("k1", 0)],
-            groups: vec![
-                GroupSpec {
-                    id: 1,
-                    name: "组1".into(),
-                    group_type: "select".into(),
-                    position: 0,
-                    members: vec!["k1".into()],
-                    refs: vec![2],
-                    ..Default::default()
-                },
-                GroupSpec {
-                    id: 2,
-                    name: "组2".into(),
-                    group_type: "select".into(),
-                    position: 1,
-                    members: vec!["k1".into()],
-                    refs: vec![1],
-                    ..Default::default()
-                },
-            ],
-        };
-        let p = plan(&req);
-        let g2 = p.groups.iter().find(|g| g.name == "组2").unwrap();
-        assert!(!g2.proxies.contains(&"组1".to_string()));
-        assert!(p.warnings.iter().any(|w| w.contains("循环引用")));
     }
 }

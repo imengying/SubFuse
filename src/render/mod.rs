@@ -1,4 +1,4 @@
-//! 渲染分发：按目标客户端输出对应格式。
+//! 渲染分发：按目标客户端输出完整配置。
 
 pub mod line;
 pub mod mihomo;
@@ -8,20 +8,14 @@ pub mod uri;
 use crate::capability::Target;
 use crate::resolve::{PlanResponse, RenderRequest, RenderResponse, RenderStats, plan};
 
-pub fn render_plan(plan: &PlanResponse, target: Target, mode: &str, profile_name: &str) -> (String, String) {
+pub fn render_plan(plan: &PlanResponse, target: Target, profile_name: &str) -> (String, String) {
     let content_type = target.content_type().to_string();
     let content = match target {
-        Target::Mihomo => mihomo::render_mihomo(plan, mode, profile_name),
-        Target::SingBox => singbox::render_singbox_text(plan, mode),
-        Target::Uri => {
-            if mode == "nodes" {
-                uri::render_uri_list(plan)
-            } else {
-                uri::render_base64(plan)
-            }
-        }
-        Target::Surge => line::render_surge(plan, mode),
-        Target::Loon => line::render_loon(plan, mode),
+        Target::Mihomo => mihomo::render_mihomo(plan, profile_name),
+        Target::SingBox => singbox::render_singbox_text(plan),
+        Target::Uri => uri::render_base64(plan),
+        Target::Surge => line::render_surge(plan),
+        Target::Loon => line::render_loon(plan),
     };
     (content_type, content)
 }
@@ -30,8 +24,7 @@ pub fn render(req: RenderRequest) -> RenderResponse {
     let profile = &req.plan.profile;
     let target = crate::resolve::resolve_target(profile);
     let resolved = plan(&req.plan);
-    let mode = if profile.mode.is_empty() { "full" } else { &profile.mode };
-    let (content_type, content) = render_plan(&resolved, target, mode, &profile.name);
+    let (content_type, content) = render_plan(&resolved, target, &profile.name);
     RenderResponse {
         ok: true,
         content_type,
@@ -51,12 +44,11 @@ mod tests {
     use crate::ir::NodeIR;
     use crate::resolve::{NodeSource, PlanRequest, ProfileSpec, Selection};
 
-    fn request(target: &str, mode: &str, protocol: &str) -> RenderRequest {
+    fn request(target: &str, protocol: &str) -> RenderRequest {
         RenderRequest {
             plan: PlanRequest {
                 profile: ProfileSpec {
                     name: "测试订阅".into(),
-                    mode: mode.into(),
                     target: target.into(),
                 },
                 nodes: vec![NodeSource {
@@ -88,7 +80,7 @@ mod tests {
     #[test]
     fn dispatches_all_targets() {
         for target in ["mihomo", "singbox", "uri", "surge", "loon"] {
-            let r = render(request(target, "full", "trojan"));
+            let r = render(request(target, "trojan"));
             assert!(r.ok);
             assert!(!r.content.is_empty(), "target {target} produced empty content");
             assert_eq!(r.stats.nodes, 1);
@@ -97,17 +89,17 @@ mod tests {
 
     #[test]
     fn content_types_match_target() {
-        assert_eq!(render(request("mihomo", "full", "trojan")).content_type, "text/yaml; charset=utf-8");
+        assert_eq!(render(request("mihomo", "trojan")).content_type, "text/yaml; charset=utf-8");
         assert_eq!(
-            render(request("singbox", "full", "trojan")).content_type,
+            render(request("singbox", "trojan")).content_type,
             "application/json; charset=utf-8"
         );
-        assert_eq!(render(request("uri", "nodes", "trojan")).content_type, "text/plain; charset=utf-8");
+        assert_eq!(render(request("uri", "trojan")).content_type, "text/plain; charset=utf-8");
     }
 
     #[test]
     fn singbox_1_14_supports_anytls() {
-        let req = request("singbox", "full", "anytls");
+        let req = request("singbox", "anytls");
         let r = render(req);
         assert!(r.ok);
         assert!(r.filtered.is_empty());

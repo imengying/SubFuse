@@ -10,19 +10,21 @@ import { renderLogin } from './views/login'
 import { renderDashboard } from './views/dashboard'
 import { renderSources } from './views/sources'
 import { renderNodes, type NodesViewState } from './views/nodes'
-import { renderSubscriptions, type SubscriptionsViewState } from './views/subscriptions'
+import { renderNodeGroups, type NodeGroupsViewState } from './views/node-groups'
+import { renderSubscriptions } from './views/subscriptions'
 import { renderPreview, type PreviewState } from './views/preview'
 import { renderSettings } from './views/settings'
 import type { AppState, NodeItem, ProfileBundle } from './types'
 
-type PageId = 'dashboard' | 'sources' | 'nodes' | 'subscriptions' | 'preview' | 'settings'
+type PageId = 'dashboard' | 'sources' | 'nodes' | 'node-groups' | 'subscriptions' | 'preview' | 'settings'
 
 const NAV: { id: PageId; label: string; icon: string }[] = [
   { id: 'dashboard', label: '仪表板', icon: ICONS.dashboard },
   { id: 'sources', label: '源管理', icon: ICONS.layers },
   { id: 'nodes', label: '节点池', icon: ICONS.nodes },
+  { id: 'node-groups', label: '节点分组', icon: ICONS.folder },
   { id: 'subscriptions', label: '订阅链接', icon: ICONS.link },
-  { id: 'preview', label: '生成配置', icon: ICONS.settings },
+  { id: 'preview', label: '配置预览', icon: ICONS.code },
   { id: 'settings', label: '设置', icon: ICONS.gear },
 ]
 
@@ -59,9 +61,9 @@ export function bootApp(root: HTMLElement): void {
     selected: new Set(),
     visible: 100,
   }
-  const previewView: PreviewState = { profileId: null, target: 'mihomo', mode: 'full', result: null, error: null, loading: false }
-  // 订阅页的可折叠区展开状态：reload() 会更新页面，状态留在 App 层才不会收起
-  const subscriptionsView: SubscriptionsViewState = { expandedPanels: new Set<number>(), expandedGroups: new Set<number>() }
+  const previewView: PreviewState = { profileId: null, target: 'mihomo', result: null, error: null, loading: false }
+  // 节点分组页的可折叠区展开状态与订阅筛选：留在 App 层，reload 后不收起
+  const nodeGroupsView: NodeGroupsViewState = { profileId: 'all', expandedGroups: new Set<number>() }
 
   const api: ApiClient = createApiClient({
     onUnauthorized: () => {
@@ -93,7 +95,7 @@ export function bootApp(root: HTMLElement): void {
     if (nodesView.visible > nodes.length + 100) nodesView.visible = 100
   }
 
-  /** 静默同步全局状态与页头计数/订阅 revision，不卸载当前页面 DOM（避免局部操作触发整页屏闪） */
+  /** 静默同步全局状态与页头计数/订阅元信息，不卸载当前页面 DOM（避免局部操作触发整页屏闪） */
   async function syncStateSilent(): Promise<void> {
     try {
       await loadState()
@@ -102,7 +104,7 @@ export function bootApp(root: HTMLElement): void {
         for (const p of state.profiles) {
           const metaEl = shell.main.querySelector<HTMLElement>(`[data-profile-meta="${p.id}"]`)
           if (metaEl) {
-            metaEl.textContent = `r${p.revision} · 通用订阅 · ${p.template_mode === 'nodes' ? '仅节点' : '完整配置'}`
+            metaEl.textContent = `${p.group_count} 个分组 · ${p.node_count} 个节点 · r${p.revision}`
           }
         }
       }
@@ -134,16 +136,21 @@ export function bootApp(root: HTMLElement): void {
   function openPreview(profile: ProfileBundle): void {
     previewView.profileId = profile.id
     previewView.target = 'mihomo'
-    previewView.mode = profile.template_mode === 'nodes' ? 'nodes' : 'full'
     previewView.result = null
     previewView.error = null
     previewView.loading = false
     navigate('preview')
   }
 
+  function openNodeGroups(profile: ProfileBundle): void {
+    nodeGroupsView.profileId = profile.id
+    navigate('node-groups')
+  }
+
   function navCount(id: PageId): number | null {
     if (!state) return null
     if (id === 'sources' && state.sources.length > 0) return state.sources.length
+    if (id === 'node-groups' && state.nodeGroups.length > 0) return state.nodeGroups.length
     if (id === 'subscriptions' && state.profiles.length > 0) return state.profiles.length
     return null
   }
@@ -223,7 +230,7 @@ export function bootApp(root: HTMLElement): void {
     const bottomButtons = new Map<PageId, { btn: HTMLButtonElement; badgeEl: HTMLElement }>()
     for (const item of NAV) {
       const badgeEl = el('span', { class: 'bottom-nav-badge', attrs: { hidden: true } })
-      const iconWrap = el('span', { class: 'bottom-nav-icon' }, icon(item.icon, 19), badgeEl)
+      const iconWrap = el('span', { class: 'bottom-nav-icon' }, icon(item.icon, 18), badgeEl)
       const btn = el(
         'button',
         { attrs: { type: 'button', 'aria-label': item.label } },
@@ -281,8 +288,12 @@ export function bootApp(root: HTMLElement): void {
       case 'nodes':
         nodesView.nodes = nodes
         return renderNodes(api, state, nodesView, reload)
+      case 'node-groups':
+        return renderNodeGroups(api, state, nodes, nodeGroupsView, reload, syncStateSilent, (next) =>
+          navigate(next as PageId),
+        )
       case 'subscriptions':
-        return renderSubscriptions(api, state, nodes, reload, openPreview, subscriptionsView, syncStateSilent)
+        return renderSubscriptions(api, state, reload, openPreview, openNodeGroups)
       case 'preview':
         return renderPreview(api, state, previewView, (next) => navigate(next as PageId))
       case 'settings':

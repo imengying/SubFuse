@@ -356,21 +356,7 @@ fn render_group(out: &mut String, g: &ResolvedGroup) {
     out.push_str("  - name: ");
     out.push_str(&yaml_quote(&g.name));
     out.push('\n');
-    push_scalar(out, "    ", "type", &g.group_type);
-    if g.group_type != "select" {
-        let url = g
-            .test_url
-            .clone()
-            .unwrap_or_else(|| "http://www.gstatic.com/generate_204".to_string());
-        push_scalar(out, "    ", "url", &url);
-        push_num(out, "    ", "interval", g.interval.unwrap_or(300));
-        if g.lazy {
-            push_bool(out, "    ", "lazy", true);
-        }
-        if let Some(strategy) = &g.strategy {
-            push_scalar(out, "    ", "strategy", strategy);
-        }
-    }
+    push_scalar(out, "    ", "type", "select");
     out.push_str("    proxies:\n");
     for p in &g.proxies {
         out.push_str("      - ");
@@ -379,16 +365,9 @@ fn render_group(out: &mut String, g: &ResolvedGroup) {
     }
 }
 
-/// 渲染完整 Mihomo 配置（mode=full）或 proxies 片段（mode=nodes）。
-pub fn render_mihomo(plan: &PlanResponse, mode: &str, profile_name: &str) -> String {
+/// 渲染完整 Mihomo 配置。
+pub fn render_mihomo(plan: &PlanResponse, profile_name: &str) -> String {
     let mut out = String::new();
-    if mode == "nodes" {
-        out.push_str("proxies:\n");
-        for n in &plan.nodes {
-            render_proxy(&mut out, &n.ir);
-        }
-        return out;
-    }
     out.push_str("mixed-port: 7890\n");
     out.push_str("allow-lan: false\n");
     out.push_str("mode: rule\n");
@@ -461,7 +440,7 @@ mod tests {
     #[test]
     fn renders_full_mihomo_yaml_with_groups_and_rules() {
         let p = sample_plan();
-        let yaml = render_mihomo(&p, "full", "测试");
+        let yaml = render_mihomo(&p, "测试");
         assert!(yaml.contains("mixed-port: 7890"));
         assert!(yaml.contains("proxies:"));
         assert!(yaml.contains("- name: 节点 A"));
@@ -472,15 +451,6 @@ mod tests {
         assert!(yaml.contains("rules:"));
         assert!(yaml.contains("- MATCH,选择"));
         assert!(yaml.contains("flow: xtls-rprx-vision"));
-    }
-
-    #[test]
-    fn renders_nodes_only_mode() {
-        let p = sample_plan();
-        let yaml = render_mihomo(&p, "nodes", "测试");
-        assert!(yaml.starts_with("proxies:"));
-        assert!(!yaml.contains("proxy-groups:"));
-        assert!(!yaml.contains("rules:"));
     }
 
     #[test]
@@ -528,15 +498,15 @@ mod tests {
     #[test]
     fn deterministic_output_across_repeated_calls() {
         let p = sample_plan();
-        let a = render_mihomo(&p, "full", "x");
-        let b = render_mihomo(&p, "full", "x");
+        let a = render_mihomo(&p, "x");
+        let b = render_mihomo(&p, "x");
         assert_eq!(a, b);
     }
 
     #[test]
     fn rendered_mihomo_yaml_has_valid_indentation_and_roundtrips() {
         let p = sample_plan();
-        let yaml = render_mihomo(&p, "full", "x");
+        let yaml = render_mihomo(&p, "x");
         assert!(yaml.contains("  - name: 节点 A\n    type: vless\n    server: example.com\n    port: 443\n"));
         assert!(yaml.contains("    reality-opts:\n      public-key: PUBKEY\n      short-id: abcd\n"));
         let (parsed, warnings) = crate::parse::yaml::parse_clash_yaml(&yaml);

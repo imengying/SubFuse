@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { parseUserinfo, serializeUserinfo, aggregateUserinfo, buildSubscriptionHeaders } from '../worker/subscription/headers'
-import { detectTargetFromUa, isBrowserUa, parseMode } from '../worker/subscription/ua'
+import { detectTargetFromUa, isBrowserUa } from '../worker/subscription/ua'
 import {
   buildImportDeepLink,
   parseImportTarget,
@@ -64,8 +64,6 @@ describe('client UA detection', () => {
   test('browser detection and query parsing', () => {
     expect(isBrowserUa('Mozilla/5.0 (iPhone) Safari/604.1')).toBe(true)
     expect(isBrowserUa('clash-verge/1.0')).toBe(false)
-    expect(parseMode('nodes')).toBe('nodes')
-    expect(parseMode('bad')).toBeNull()
   })
 })
 

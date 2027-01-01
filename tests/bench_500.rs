@@ -56,17 +56,15 @@ fn bench_500_parse_and_render() {
         plan: PlanRequest {
             profile: ProfileSpec {
                 name: "bench".into(),
-                mode: "full".into(),
                 target: "mihomo".into(),
             },
             nodes,
             selections,
             groups: vec![GroupSpec {
                 id: 1,
-                name: "主选择".into(),
-                group_type: "select".into(),
+                name: "默认分组".into(),
                 position: 0,
-                ..Default::default()
+                members: result.nodes.iter().map(|p| p.node_key.clone()).collect(),
             }],
         },
         variant: None,

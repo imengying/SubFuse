@@ -1,4 +1,4 @@
-//! Surge / Loon 渲染器（节点行 + 策略组）。
+//! Surge / Loon 渲染器（完整配置 + 节点分组）。
 
 use crate::ir::NodeIR;
 use crate::resolve::{PlanResponse, ResolvedGroup};
@@ -109,39 +109,14 @@ fn surge_node_line(n: &NodeIR) -> Option<String> {
 }
 
 fn surge_group(g: &ResolvedGroup) -> String {
-    let mut lines = String::new();
-    let kind = match g.group_type.as_str() {
-        "url-test" => "url-test",
-        "fallback" => "fallback",
-        "load-balance" => "load-balance",
-        _ => "select",
-    };
-    lines.push_str(&format!(
-        "{} = {}, {}",
-        g.name,
-        kind,
-        g.proxies.join(", ")
-    ));
-    if g.group_type != "select" {
-        lines.push_str(&format!(
-            ", url={}, interval={}",
-            g.test_url
-                .clone()
-                .unwrap_or_else(|| "http://www.gstatic.com/generate_204".into()),
-            g.interval.unwrap_or(300)
-        ));
-    }
-    lines.push('\n');
-    lines
+    format!("{} = select, {}\n", g.name, g.proxies.join(", "))
 }
 
-pub fn render_surge(plan: &PlanResponse, mode: &str) -> String {
+pub fn render_surge(plan: &PlanResponse) -> String {
     let mut out = String::new();
-    if mode != "nodes" {
-        out.push_str("[General]\n");
-        out.push_str("loglevel = notify\n");
-        out.push_str("ipv6 = false\n\n");
-    }
+    out.push_str("[General]\n");
+    out.push_str("loglevel = notify\n");
+    out.push_str("ipv6 = false\n\n");
     out.push_str("[Proxy]\n");
     for n in &plan.nodes {
         if let Some(line) = surge_node_line(&n.ir) {
@@ -154,15 +129,13 @@ pub fn render_surge(plan: &PlanResponse, mode: &str) -> String {
     for g in &plan.groups {
         out.push_str(&surge_group(g));
     }
-    if mode != "nodes" {
-        out.push_str("\n[Rule]\n");
-        let first = plan
-            .groups
-            .first()
-            .map(|g| g.name.as_str())
-            .unwrap_or("DIRECT");
-        out.push_str(&format!("FINAL,{first}\n"));
-    }
+    out.push_str("\n[Rule]\n");
+    let first = plan
+        .groups
+        .first()
+        .map(|g| g.name.as_str())
+        .unwrap_or("DIRECT");
+    out.push_str(&format!("FINAL,{first}\n"));
     out
 }
 
@@ -318,37 +291,13 @@ fn loon_node_line(n: &NodeIR) -> Option<String> {
 }
 
 fn loon_group(g: &ResolvedGroup) -> String {
-    let kind = match g.group_type.as_str() {
-        "url-test" => "url-test",
-        "fallback" => "fallback",
-        "load-balance" => "load-balance",
-        _ => "select",
-    };
-    let mut out = format!(
-        "{} = {}, {}",
-        g.name,
-        kind,
-        g.proxies.join(", ")
-    );
-    if g.group_type != "select" {
-        out.push_str(&format!(
-            ", url={}, interval={}",
-            g.test_url
-                .clone()
-                .unwrap_or_else(|| "http://www.gstatic.com/generate_204".into()),
-            g.interval.unwrap_or(300)
-        ));
-    }
-    out.push('\n');
-    out
+    format!("{} = select, {}\n", g.name, g.proxies.join(", "))
 }
 
-pub fn render_loon(plan: &PlanResponse, mode: &str) -> String {
+pub fn render_loon(plan: &PlanResponse) -> String {
     let mut out = String::new();
-    if mode != "nodes" {
-        out.push_str("[General]\n");
-        out.push_str("ipv6 = false\n\n");
-    }
+    out.push_str("[General]\n");
+    out.push_str("ipv6 = false\n\n");
     out.push_str("[Proxy]\n");
     for n in &plan.nodes {
         if let Some(line) = loon_node_line(&n.ir) {
@@ -361,15 +310,13 @@ pub fn render_loon(plan: &PlanResponse, mode: &str) -> String {
     for g in &plan.groups {
         out.push_str(&loon_group(g));
     }
-    if mode != "nodes" {
-        out.push_str("\n[Rule]\n");
-        let first = plan
-            .groups
-            .first()
-            .map(|g| g.name.as_str())
-            .unwrap_or("DIRECT");
-        out.push_str(&format!("FINAL,{first}\n"));
-    }
+    out.push_str("\n[Rule]\n");
+    let first = plan
+        .groups
+        .first()
+        .map(|g| g.name.as_str())
+        .unwrap_or("DIRECT");
+    out.push_str(&format!("FINAL,{first}\n"));
     out
 }
 
@@ -409,7 +356,7 @@ mod tests {
     #[test]
     fn surge_output_has_sections() {
         let p = plan_with_node();
-        let out = render_surge(&p, "full");
+        let out = render_surge(&p);
         assert!(out.contains("[General]"));
         assert!(out.contains("[Proxy]"));
         assert!(out.contains("SS节点 = ss, example.com, 8388"));
@@ -434,7 +381,7 @@ mod tests {
     #[test]
     fn loon_output_has_sections_and_comma_separated_groups() {
         let p = plan_with_node();
-        let out = render_loon(&p, "full");
+        let out = render_loon(&p);
         assert!(out.contains("[Proxy]"));
         assert!(out.contains("SS节点 = Shadowsocks, example.com, 8388, aes-256-gcm, \"pw\""));
         assert!(out.contains("[Proxy Group]"));

@@ -2,9 +2,9 @@
  * SubFuse Cloudflare Worker 入口
  * ============================================================================
  * 路由：
- *   /api/*        → 管理 REST API（登录、源管理、节点池、订阅、策略组、预览）
+ *   /api/*        → 管理 REST API（登录、源管理、节点池、节点分组、订阅、预览）
  *   /import/:tok  → 客户端一键导入落地页 / 深链重定向
- *   /<随机密钥>   → 订阅输出（UA 自适应 + ?target=/mode=/format=b64）
+ *   /<随机密钥>   → 订阅输出（UA 自适应 + ?target=/format=b64）
  *   其余静态资源  → Static Assets（前端 SPA 与 favicon）
  *
  * 定时触发：
@@ -82,7 +82,6 @@ async function routeSub(
   const q = url.searchParams
   const params: SubParams = {
     target: q.get('target'),
-    mode: q.get('mode'),
     format: q.get('format'),
     ua: request.headers.get('user-agent'),
   }

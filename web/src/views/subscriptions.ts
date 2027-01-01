@@ -1,4 +1,4 @@
-/** 订阅链接：通用高熵直链（按客户端 UA 自动适配）、节点绑定与策略组。 */
+/** 订阅链接：专注管理通用订阅直链（按客户端 UA 自动适配格式）。 */
 import { el, icon, ICONS } from '../ui/dom'
 import {
   badge,
@@ -7,7 +7,6 @@ import {
   field,
   note,
   openDialog,
-  segmented,
   switchField,
   textInput,
 } from '../ui/components'
@@ -15,43 +14,20 @@ import { card } from '../ui/parts'
 import { apiErrorMessage, type ApiClient } from '../api'
 import { toast } from '../ui/toast'
 import { copyText } from '../ui/clipboard'
-import { createGroupManager } from './groups'
 import { openShareDialog } from './subscriptions-share'
 import { subscriptionUrl } from './subscriptions-url'
-import { createProfileNodesPanel } from './profile-nodes'
-import type { AppState, NodeItem, ProfileBundle } from '../types'
-
-export interface SubscriptionsViewState {
-  expandedPanels: Set<number>
-  expandedGroups: Set<number>
-}
+import type { AppState, ProfileBundle } from '../types'
 
 export function renderSubscriptions(
   api: ApiClient,
   state: AppState,
-  nodes: NodeItem[],
   reload: () => Promise<void>,
   openPreview: (profile: ProfileBundle) => void,
-  view: SubscriptionsViewState = { expandedPanels: new Set(), expandedGroups: new Set() },
-  syncSilent: () => Promise<void> = reload,
+  openNodeGroups?: (profile: ProfileBundle) => void,
 ): HTMLElement {
   const openEditor = (profile: ProfileBundle | null) => {
     let enabled = profile ? profile.enabled : true
-    let templateMode: 'full' | 'nodes' = profile?.template_mode ?? 'full'
-
     const nameInput = textInput(profile?.name ?? '', '订阅名称')
-    const modeSegment = segmented(
-      [
-        { value: 'full', label: '完整配置' },
-        { value: 'nodes', label: '仅节点' },
-      ],
-      templateMode,
-      (value) => {
-        templateMode = value as 'full' | 'nodes'
-      },
-      '模板模式',
-    )
-
     const errorHost = el('div')
 
     openDialog({
@@ -60,7 +36,6 @@ export function renderSubscriptions(
         'div',
         { class: 'stack' },
         field({ label: '名称' }, nameInput),
-        field({ label: '模板模式' }, modeSegment),
         switchField('启用', enabled, (value) => {
           enabled = value
         }),
@@ -79,7 +54,7 @@ export function renderSubscriptions(
               throw new Error('validation')
             }
             try {
-              const payload = { name, enabled, template_mode: templateMode }
+              const payload = { name, enabled }
               if (profile) await api.put(`/api/profiles/${profile.id}`, payload)
               else await api.post('/api/profiles', payload)
               toast(profile ? '订阅已保存' : '订阅已创建', 'success')
@@ -133,11 +108,22 @@ export function renderSubscriptions(
         'button',
         {
           class: 'icon-act',
-          attrs: { type: 'button', title: '预览配置', 'aria-label': `预览 ${profile.name}` },
+          attrs: { type: 'button', title: '配置预览', 'aria-label': `预览 ${profile.name}` },
           on: { click: () => openPreview(profile) },
         },
         icon(ICONS.eye, 16),
       ),
+      openNodeGroups
+        ? el(
+            'button',
+            {
+              class: 'icon-act',
+              attrs: { type: 'button', title: '管理节点分组', 'aria-label': `管理 ${profile.name} 节点分组` },
+              on: { click: () => openNodeGroups(profile) },
+            },
+            icon(ICONS.folder, 16),
+          )
+        : null,
       el(
         'button',
         {
@@ -183,7 +169,7 @@ export function renderSubscriptions(
             click: async () => {
               const confirmed = await confirmDialog({
                 title: `删除订阅「${profile.name}」？`,
-                description: '关联的节点绑定与策略组会一并删除。',
+                description: '关联的节点分组与绑定会一并删除。',
                 confirmLabel: '删除',
                 danger: true,
               })
@@ -209,25 +195,19 @@ export function renderSubscriptions(
 
     return el(
       'div',
-      { class: 'sub-card-block' },
+      { class: 'list-item list-item-sub' },
       el(
         'div',
-        { class: 'list-item list-item-sub' },
-        el(
-          'div',
-          { class: 'list-item-main sub-item-main' },
-          statusBadges,
-          linkDisplay,
-          el('span', {
-            class: 'muted-45 text-2xs break-words',
-            dataset: { profileMeta: String(profile.id) },
-            text: `r${profile.revision} · 通用订阅 · ${profile.template_mode === 'nodes' ? '仅节点' : '完整配置'}`,
-          }),
-        ),
-        controls,
+        { class: 'list-item-main sub-item-main' },
+        statusBadges,
+        linkDisplay,
+        el('span', {
+          class: 'muted-45 text-2xs break-words',
+          dataset: { profileMeta: String(profile.id) },
+          text: `${profile.group_count} 个分组 · ${profile.node_count} 个节点 · r${profile.revision}`,
+        }),
       ),
-      createProfileNodesPanel({ api, profile, nodes, reload: syncSilent, view }),
-      createGroupManager({ api, profile, nodes, reload: syncSilent, view }),
+      controls,
     )
   })
 
@@ -239,7 +219,7 @@ export function renderSubscriptions(
           el('strong', { text: '还没有订阅链接' }),
           el('span', { text: '点击右上角创建，链接按客户端 UA 自动适配格式。' }),
         )
-      : el('div', { class: 'stack' }, ...rows)
+      : el('div', { class: 'list' }, ...rows)
 
   const addButton = button({
     label: '创建订阅',

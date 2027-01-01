@@ -95,7 +95,7 @@ export function renderNodes(
 
     const lines: Node[] = []
     if (preview.profiles.length === 0) {
-      lines.push(el('div', { class: 'muted text-sm', text: '这些节点当前没有被任何订阅或策略组引用。' }))
+      lines.push(el('div', { class: 'muted text-sm', text: '这些节点当前没有被任何订阅或节点分组引用。' }))
     }
     for (const profile of preview.profiles) {
       lines.push(
@@ -109,7 +109,7 @@ export function renderNodes(
             el('span', {
               class: 'muted text-xs',
               text: `移除 ${profile.removed_nodes} 个节点${
-                profile.emptied_groups.length > 0 ? ` · 策略组将被兜底：${profile.emptied_groups.join('、')}` : ''
+                profile.emptied_groups.length > 0 ? ` · 分组将变空：${profile.emptied_groups.join('、')}` : ''
               }`,
             }),
           ),

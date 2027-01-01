@@ -44,41 +44,37 @@ export interface ProfileBundle {
   name: string
   token: string
   enabled: boolean
-  template_mode: 'full' | 'nodes'
   revision: number
   sort_order: number
+  group_count: number
+  node_count: number
   created_at: number
   updated_at: number
 }
 
-export interface ProfileNodeRow {
-  profile_id: number
+export interface NodeGroupNodeRow {
+  group_id: number
   node_key: string
   position: number
   name_override: string | null
   enabled: number
 }
 
-export interface GroupRow {
+export interface NodeGroupBundle {
   id: number
   profile_id: number
+  profile_name: string
   name: string
-  type: string
   position: number
-  test_url: string | null
-  interval_seconds: number | null
-  strategy: string | null
-  lazy: number
-  filter_json: string
   created_at: number
   updated_at: number
-  members?: { node_key: string; position: number }[]
-  refs?: number[]
+  nodes: NodeGroupNodeRow[]
 }
 
 export interface AppState {
   sources: SourceRow[]
   profiles: ProfileBundle[]
+  nodeGroups: NodeGroupBundle[]
   appName: string
   turnstileSiteKey?: string
   masterKeyConfigured: boolean

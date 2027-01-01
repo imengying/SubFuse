@@ -699,9 +699,9 @@ body::before {
 .top-nav button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-height: 34px;
-  padding: 6px 12px;
+  padding: 6px 10px;
   border-radius: 10px;
   border: 1px solid transparent;
   background: transparent;
@@ -780,12 +780,14 @@ body::before {
   min-height: 56px;
   display: grid;
   justify-items: center;
-  gap: 2px;
-  padding: 8px 4px;
+  align-content: center;
+  gap: 3px;
+  padding: 6px 2px;
   border: 0;
   background: transparent;
   color: var(--fg-45);
-  font-size: 11px;
+  font-size: 10px;
+  white-space: nowrap;
   font-family: inherit;
   cursor: pointer;
 }
@@ -1243,7 +1245,7 @@ body::before {
 }
 
 /* ---------------------------------------------------------------------------
- * 策略组管理
+ * 节点分组管理
  * ------------------------------------------------------------------------- */
 
 .group-card {
@@ -1401,7 +1403,7 @@ body::before {
   text-decoration: line-through;
   text-decoration-color: var(--fg-35);
 }
-.pn-row label {
+.member-picker .pn-row label, .pn-row label {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2006,4 +2008,37 @@ body::before {
 .dialog.dialog-qr .qr-actions .btn {
   padding: 6px 10px;
   font-size: 12px;
+}
+
+/* 节点分组卡片头部（摘要触发区 + 右侧排序/编辑/删除按钮平级，避免嵌套可交互元素） */
+.group-head-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.group-head-row .group-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.group-summary-main {
+  min-width: 0;
+  gap: 6px;
+}
+.group-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  padding-right: 8px;
+}
+.ng-profile-section {
+  display: grid;
+  gap: 10px;
+}
+.ng-profile-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 0;
 }

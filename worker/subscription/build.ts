@@ -1,17 +1,14 @@
 /**
- * Profile 渲染链路（订阅输出、预览与预生成器共用）。
+ * Profile 渲染链路（订阅输出、配置预览与预生成器共用）。
  */
 import type { Env } from '../env'
 import { open, type KeyRing } from '../crypto'
 import {
-  listGroupMembers,
-  listGroupRefs,
-  listProfileNodes,
+  listNodeGroups,
   listSources,
-  type GroupRow,
   type ProfileBundle,
 } from '../db'
-import { wasmRenderProfile } from '../wasm/glue'
+import { wasmPlanProfile, wasmRenderProfile, type PlanResponse } from '../wasm/glue'
 import { chunked, placeholders } from '../sql'
 import { createHash } from '../hash'
 
@@ -22,70 +19,25 @@ export interface BuildResult {
   filtered: { node_key: string; name: string; protocol: string; reason: string }[]
   warnings: string[]
   nodeCount: number
+  groupCount: number
   etag: string
+  plan?: PlanResponse
 }
 
 export interface BuildFail {
   ok: false
 }
 
-export interface ResolvedGroup {
+export interface ResolvedGroupInput {
   id: number
   name: string
-  type: string
   position: number
-  test_url: string | null
-  interval: number | null
-  strategy: string | null
-  lazy: boolean
-  filters: Record<string, unknown>
   members: string[]
-  refs: number[]
 }
 
-export function safeParseFilters(text: string | null | undefined): Record<string, unknown> {
-  if (!text) return {}
-  try {
-    return JSON.parse(text) as Record<string, unknown>
-  } catch {
-    return {}
-  }
-}
-
-/** 产物变体的缓存键：target + mode */
-export function variantKey(target: string, mode: string): string {
-  return `${target}:${mode}`
-}
-
-export async function listGroupsWithBindings(env: Env, profileId: number): Promise<ResolvedGroup[]> {
-  const { results } = await env.DB.prepare(
-    'SELECT * FROM proxy_groups WHERE profile_id = ? ORDER BY position ASC, id ASC',
-  )
-    .bind(profileId)
-    .all<GroupRow>()
-  const out: ResolvedGroup[] = []
-  const details = await Promise.all(
-    (results ?? []).map(async (g) => {
-      const [members, refs] = await Promise.all([listGroupMembers(env, g.id), listGroupRefs(env, g.id)])
-      return { g, members, refs }
-    }),
-  )
-  for (const { g, members, refs } of details) {
-    out.push({
-      id: g.id,
-      name: g.name,
-      type: g.type,
-      position: g.position,
-      test_url: g.test_url,
-      interval: g.interval_seconds,
-      strategy: g.strategy,
-      lazy: g.lazy === 1,
-      filters: safeParseFilters(g.filter_json),
-      members: members.map((m) => m.node_key),
-      refs,
-    })
-  }
-  return out
+/** 产物变体的缓存键：target */
+export function variantKey(target: string): string {
+  return target.toLowerCase()
 }
 
 export interface LoadedNode {
@@ -134,49 +86,99 @@ async function sourceNames(env: Env): Promise<Map<number, string>> {
   return new Map(sources.map((s) => [s.id, s.name]))
 }
 
+export interface PreparedPlan {
+  profile: { name: string; target: string }
+  nodes: { node_key: string; ir: Record<string, unknown>; source_name: string; source_id: number }[]
+  selections: { node_key: string; position: number; name_override: string | null }[]
+  groups: ResolvedGroupInput[]
+}
+
+/**
+ * 从该订阅的节点分组汇总有效节点与分组顺序（订阅与预览共用，确保输出完全一致）。
+ */
+export async function prepareProfilePlan(
+  env: Env,
+  ring: KeyRing,
+  profileId: number,
+  profileName: string,
+  target: string,
+): Promise<PreparedPlan | null> {
+  const nodeGroups = await listNodeGroups(env, profileId)
+  if (nodeGroups.length === 0) return null
+
+  // 按分组顺序 → 组内节点顺序去重收集已启用的节点绑定
+  const orderedKeys: string[] = []
+  const selectionByKey = new Map<string, { node_key: string; position: number; name_override: string | null }>()
+  for (const g of nodeGroups) {
+    for (const member of g.nodes) {
+      if (member.enabled === 0) continue
+      const existing = selectionByKey.get(member.node_key)
+      if (!existing) {
+        selectionByKey.set(member.node_key, {
+          node_key: member.node_key,
+          position: orderedKeys.length,
+          name_override: member.name_override,
+        })
+        orderedKeys.push(member.node_key)
+      } else if (!existing.name_override && member.name_override) {
+        existing.name_override = member.name_override
+      }
+    }
+  }
+  if (orderedKeys.length === 0) return null
+
+  const nodeBundles = await loadNodesByKeys(env, ring, orderedKeys)
+  if (nodeBundles.length === 0) return null
+
+  const present = new Set(nodeBundles.map((n) => n.node_key))
+  const selections = orderedKeys
+    .filter((k) => present.has(k))
+    .map((k, index) => ({
+      node_key: k,
+      position: index,
+      name_override: selectionByKey.get(k)?.name_override ?? null,
+    }))
+
+  // 仅包含有效成员的分组参与配置输出；保持用户排列的顺序
+  const groups: ResolvedGroupInput[] = []
+  for (const g of nodeGroups) {
+    const members = g.nodes
+      .filter((m) => m.enabled !== 0 && present.has(m.node_key))
+      .map((m) => m.node_key)
+    if (members.length === 0) continue
+    groups.push({
+      id: g.id,
+      name: g.name,
+      position: g.position,
+      members,
+    })
+  }
+
+  return {
+    profile: { name: profileName, target },
+    nodes: nodeBundles.map((n) => ({
+      node_key: n.node_key,
+      ir: n.ir,
+      source_name: n.source_name,
+      source_id: n.source_id,
+    })),
+    selections,
+    groups,
+  }
+}
+
 /** 执行一次完整渲染（含解密与 WASM 渲染）。 */
 export async function buildRender(
   env: Env,
   ring: KeyRing,
-  bundle: ProfileBundle,
+  bundle: Pick<ProfileBundle, 'id' | 'name'>,
   target: string,
-  mode: string,
+  opts: { includePlan?: boolean } = {},
 ): Promise<BuildResult | BuildFail> {
-  const allProfileNodes = await listProfileNodes(env, bundle.id)
-  const profileNodes = allProfileNodes.filter((p) => p.enabled !== 0)
-  if (profileNodes.length === 0) return { ok: false }
+  const plan = await prepareProfilePlan(env, ring, bundle.id, bundle.name, target)
+  if (!plan) return { ok: false }
 
-  const [nodeBundles, groups] = await Promise.all([
-    loadNodesByKeys(env, ring, profileNodes.map((p) => p.node_key)),
-    listGroupsWithBindings(env, bundle.id),
-  ])
-  if (nodeBundles.length === 0) return { ok: false }
-
-  const present = new Set(nodeBundles.map((n) => n.node_key))
-  const wasmReq = {
-    plan: {
-      profile: {
-        name: bundle.name,
-        mode,
-        target,
-      },
-      nodes: nodeBundles.map((n) => ({
-        node_key: n.node_key,
-        ir: n.ir,
-        source_name: n.source_name,
-        source_id: n.source_id,
-      })),
-      selections: profileNodes
-        .filter((pn) => present.has(pn.node_key))
-        .map((pn) => ({
-          node_key: pn.node_key,
-          position: pn.position,
-          name_override: pn.name_override,
-        })),
-      groups,
-    },
-  }
-  const rendered = wasmRenderProfile(wasmReq)
+  const rendered = wasmRenderProfile({ plan })
   if (!rendered.ok) return { ok: false }
 
   return {
@@ -185,7 +187,9 @@ export async function buildRender(
     content: rendered.content,
     filtered: rendered.filtered,
     warnings: rendered.warnings,
-    nodeCount: nodeBundles.length,
+    nodeCount: rendered.stats.nodes,
+    groupCount: rendered.stats.groups,
     etag: `W/"${createHash(rendered.content)}"`,
+    ...(opts.includePlan ? { plan: wasmPlanProfile(plan) } : {}),
   }
 }

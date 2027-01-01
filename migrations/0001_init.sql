@@ -13,13 +13,6 @@ PRAGMA foreign_keys = ON;
 
 -- ---------------------------------------------------------------------------
 -- settings：可在线修改的系统设置（KV 形式）
---
--- 只放「管理员在界面里改、改完立即生效」的东西：人机验证、站点名称等。
--- 引导期用到的凭据（MASTER_KEY / ADMIN_USERNAME / ADMIN_PASSWORD）留在
--- Worker 环境变量里 —— 没有它们就读不了库里的密文，也不可能在界面里改。
---
--- value_enc 用于敏感值（如 Turnstile secret），AAD = settings:value_enc:<key>；
--- 非敏感的放 value 明文，便于直接读。
 CREATE TABLE settings (
   key        TEXT PRIMARY KEY,
   value      TEXT,
@@ -86,7 +79,7 @@ CREATE INDEX idx_nodes_server  ON nodes (server);
 
 -- ---------------------------------------------------------------------------
 -- source_node_aliases：单源内 原始名 → 最近已知 node_key
--- 主指纹变化但原始名精确一致时继承订阅与策略组绑定
+-- 主指纹变化但原始名精确一致时继承节点分组绑定
 CREATE TABLE source_node_aliases (
   source_id   INTEGER NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
   origin_name TEXT    NOT NULL,
@@ -97,72 +90,46 @@ CREATE TABLE source_node_aliases (
 CREATE INDEX idx_aliases_node ON source_node_aliases (node_key);
 
 -- ---------------------------------------------------------------------------
--- profiles：输出订阅（多输出，各自独立 Token）
+-- profiles：输出订阅（多输出，各自独立高熵 Token）
 CREATE TABLE profiles (
-  id                INTEGER PRIMARY KEY AUTOINCREMENT,
-  name              TEXT    NOT NULL,
-  token_hash        TEXT    NOT NULL UNIQUE,       -- sha256(token)
-  token_enc         TEXT    NOT NULL,              -- 加密保存 Token 供管理端展示
-  enabled           INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
-  template_mode     TEXT    NOT NULL DEFAULT 'full'
-    CHECK (template_mode IN ('full', 'nodes')),
-  revision          INTEGER NOT NULL DEFAULT 1,
-  sort_order        INTEGER NOT NULL DEFAULT 0,
-  created_at        INTEGER NOT NULL,
-  updated_at        INTEGER NOT NULL
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT    NOT NULL,
+  token_hash TEXT    NOT NULL UNIQUE,       -- sha256(token)
+  token_enc  TEXT    NOT NULL,              -- 加密保存 Token 供管理端展示
+  enabled    INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  revision   INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
 );
 CREATE INDEX idx_profiles_enabled ON profiles (enabled);
 
 -- ---------------------------------------------------------------------------
--- profile_nodes：单选合并结果（有序、可改名）
-CREATE TABLE profile_nodes (
-  profile_id    INTEGER NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
+-- node_groups：节点分组（归属指定订阅，有序；将节点分入组即绑定到该订阅）
+CREATE TABLE node_groups (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  profile_id INTEGER NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
+  name       TEXT    NOT NULL,
+  position   INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (profile_id, name)
+);
+CREATE INDEX idx_node_groups_profile ON node_groups (profile_id, position, id);
+
+-- ---------------------------------------------------------------------------
+-- node_group_nodes：分组内节点绑定（有序、可改名、可单独停用）
+CREATE TABLE node_group_nodes (
+  group_id      INTEGER NOT NULL REFERENCES node_groups (id) ON DELETE CASCADE,
   node_key      TEXT    NOT NULL REFERENCES nodes (node_key) ON DELETE CASCADE,
-  position      INTEGER NOT NULL,
+  position      INTEGER NOT NULL DEFAULT 0,
   name_override TEXT,
   enabled       INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
   added_at      INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL,
-  PRIMARY KEY (profile_id, node_key)
-);
-CREATE INDEX idx_profile_nodes_node ON profile_nodes (node_key, profile_id);
-
--- ---------------------------------------------------------------------------
--- proxy_groups：Profile 内策略组
-CREATE TABLE proxy_groups (
-  id               INTEGER PRIMARY KEY AUTOINCREMENT,
-  profile_id       INTEGER NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
-  name             TEXT    NOT NULL,
-  type             TEXT    NOT NULL
-    CHECK (type IN ('select', 'url-test', 'fallback', 'load-balance')),
-  position         INTEGER NOT NULL,
-  test_url         TEXT,
-  interval_seconds INTEGER,
-  strategy         TEXT CHECK (strategy IS NULL OR strategy IN ('consistent-hashing', 'round-robin')),
-  lazy             INTEGER NOT NULL DEFAULT 0 CHECK (lazy IN (0, 1)),
-  filter_json      TEXT    NOT NULL DEFAULT '{}',
-  created_at       INTEGER NOT NULL,
-  updated_at       INTEGER NOT NULL,
-  UNIQUE (profile_id, name)
-);
-CREATE INDEX idx_proxy_groups_profile ON proxy_groups (profile_id, position);
-
-CREATE TABLE proxy_group_nodes (
-  group_id INTEGER NOT NULL REFERENCES proxy_groups (id) ON DELETE CASCADE,
-  node_key TEXT    NOT NULL REFERENCES nodes (node_key) ON DELETE CASCADE,
-  position INTEGER NOT NULL,
   PRIMARY KEY (group_id, node_key)
 );
-CREATE INDEX idx_group_nodes_node ON proxy_group_nodes (node_key, group_id);
-
-CREATE TABLE proxy_group_refs (
-  group_id        INTEGER NOT NULL REFERENCES proxy_groups (id) ON DELETE CASCADE,
-  target_group_id INTEGER NOT NULL REFERENCES proxy_groups (id) ON DELETE CASCADE,
-  position        INTEGER NOT NULL,
-  PRIMARY KEY (group_id, target_group_id),
-  CHECK (group_id <> target_group_id)
-);
-CREATE INDEX idx_group_refs_target ON proxy_group_refs (target_group_id);
+CREATE INDEX idx_node_group_nodes_node ON node_group_nodes (node_key, group_id);
 
 -- ---------------------------------------------------------------------------
 CREATE TABLE refresh_runs (
@@ -192,14 +159,14 @@ CREATE TABLE sessions (
 CREATE INDEX idx_sessions_expires ON sessions (expires_at);
 
 -- ---------------------------------------------------------------------------
--- rendered_artifacts：变更驱动预生成产物表（/sub 直取）
+-- rendered_artifacts：变更驱动预生成产物表（/<token> 直取）
 --   * 按 (profile_id, revision, variant) 唯一，revision 推进后旧产物自然不可达
 --   * 含凭据，落库前 AES-256-GCM 加密（AAD 绑定 profile_id:revision:variant）
 --   * 单行超 1 MiB 不落库，回退现场渲染
 CREATE TABLE rendered_artifacts (
   profile_id INTEGER NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
   revision   INTEGER NOT NULL,
-  variant    TEXT    NOT NULL,          -- "<target>:<mode>"
+  variant    TEXT    NOT NULL,          -- "<target>"
   entry_enc  TEXT    NOT NULL,          -- 加密 JSON：{content_type, content, filtered, warnings, etag}
   bytes      INTEGER NOT NULL DEFAULT 0,
   node_count INTEGER NOT NULL DEFAULT 0,
@@ -208,4 +175,3 @@ CREATE TABLE rendered_artifacts (
   PRIMARY KEY (profile_id, revision, variant)
 );
 CREATE INDEX idx_rendered_artifacts_profile ON rendered_artifacts (profile_id);
-
