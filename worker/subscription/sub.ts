@@ -7,10 +7,9 @@
  */
 import type { Env } from '../env'
 import { open, parseMasterKeys, sha256Hex, timingSafeEqual, type KeyRing } from '../crypto'
-import { getProfileByToken, getProfile, recordProfileCacheKey, type ProfileBundle } from '../db'
+import { getProfileByToken, getProfile, type ProfileBundle } from '../db'
 import {
   CACHE_ORIGIN,
-  invalidateProfileCache,
   negativeCacheKey,
   readNegativeCache,
   resolveCache,
@@ -165,8 +164,9 @@ async function serveProfile(
     return new Response('仅允许加密订阅', { status: 403, headers: { 'x-robots-tag': 'noindex' } })
   }
 
-  const target = resolveTarget(bundle, params)
-  const mode = parseMode(params.mode ?? null) ?? bundle.template_mode
+  const wantsB64 = params.format === 'b64'
+  const target = wantsB64 ? 'uri' : resolveTarget(bundle, params)
+  const mode = wantsB64 ? 'full' : parseMode(params.mode ?? null) ?? bundle.template_mode
   const sbVer = parseSbVer(params.sbVer ?? null)
 
   if (wantsAge) {
@@ -216,10 +216,7 @@ async function serveProfile(
       else void task.catch(() => undefined)
     }
   }
-  if (!built.ok) {
-    await writeNegativeCache(cache, negativeCacheKey('empty', `${bundle.id}:${variant}`), 'empty')
-    return notFound()
-  }
+  if (!built.ok) return notFound()
 
   const etag = built.etag
   const headers = buildSubscriptionHeaders({
@@ -236,9 +233,7 @@ async function serveProfile(
   const response = new Response(built.content, { status: 200, headers })
 
   if (cache) {
-    await invalidateProfileCache(cache, [cacheKey])
     await cache.put(cacheKey, toCacheableResponse(response.clone()))
-    await recordProfileCacheKey(env, bundle.id, cacheKey)
   }
   return finalizeResponse(request, response, false)
 }

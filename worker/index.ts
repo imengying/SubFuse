@@ -14,9 +14,11 @@ import { handleShortCode, handleSubscription, type SubParams } from './subscript
 import { buildImportLandingPage } from './subscription/import-landing'
 import { buildImportDeepLink, importTargetLabel, parseImportTarget, sanitizeName, targetToSubTarget } from './subscription/import-targets'
 import { isBrowserUa } from './subscription/ua'
-import { parseMasterKeys } from './crypto'
+import { parseMasterKeys, sha256Hex, timingSafeEqual } from './crypto'
 import { getProfileByToken, resolveAppName } from './db'
-import { withSecurityHeaders } from './http'
+import { clientIp, withSecurityHeaders } from './http'
+import { shortHash } from './cache'
+import { SUB_CREDENTIAL_POLICY, SUB_IP_POLICY, consumeRateLimit } from './rate-limit'
 import { runScheduledRefresh } from './cron'
 
 export default {
@@ -80,8 +82,17 @@ async function routeSub(
 }
 
 async function routeImport(request: Request, env: Env, url: URL): Promise<Response> {
+  const ip = clientIp(request)
+  const ipLimit = await consumeRateLimit(env, 'RATE_LIMITER', `sub-ip:${ip}`, SUB_IP_POLICY)
+  if (!ipLimit.allowed) {
+    return new Response('请求过于频繁', {
+      status: 429,
+      headers: { 'retry-after': String(ipLimit.retryAfterSeconds), 'x-robots-tag': 'noindex' },
+    })
+  }
+
   const token = decodeURIComponent(url.pathname.slice('/import/'.length).split('/')[0] ?? '')
-  if (!token) return new Response('订阅不存在', { status: 404 })
+  if (!token) return new Response('订阅不存在', { status: 404, headers: { 'x-robots-tag': 'noindex' } })
   const targetId = parseImportTarget(url.searchParams.get('target'))
   if (!targetId) {
     return new Response('缺少或无效的 target 参数', { status: 400, headers: { 'x-robots-tag': 'noindex' } })
@@ -91,14 +102,32 @@ async function routeImport(request: Request, env: Env, url: URL): Promise<Respon
   const found = await getProfileByToken(env, ring, token)
   if (!found) return new Response('订阅不存在', { status: 404, headers: { 'x-robots-tag': 'noindex' } })
   const { row, bundle } = found
-  if (row.enabled !== 1) return new Response('订阅已停用', { status: 403 })
+  if (row.enabled !== 1) return new Response('订阅已停用', { status: 403, headers: { 'x-robots-tag': 'noindex' } })
+
+  const credLimit = await consumeRateLimit(env, 'RATE_LIMITER', `sub-cred:${shortHash(token)}`, SUB_CREDENTIAL_POLICY)
+  if (!credLimit.allowed) {
+    return new Response('请求过于频繁', {
+      status: 429,
+      headers: { 'retry-after': String(credLimit.retryAfterSeconds), 'x-robots-tag': 'noindex' },
+    })
+  }
+
+  if (row.access_key_hash) {
+    const provided = url.searchParams.get('key') ?? ''
+    if (!provided || !(await timingSafeEqual(await sha256Hex(provided), row.access_key_hash))) {
+      return new Response('缺少或错误的访问口令', { status: 401, headers: { 'x-robots-tag': 'noindex' } })
+    }
+  }
+
   if (bundle.encrypt_only) {
     return new Response('仅允许加密订阅', { status: 403, headers: { 'x-robots-tag': 'noindex' } })
   }
 
   // 深链/落地页里的订阅地址必须指向 /sub/（不是当前 /import/），并带本客户端对应的输出目标
   const plain = new URL(url.toString())
-  plain.protocol = 'https:'
+  if (plain.hostname !== 'localhost' && plain.hostname !== '127.0.0.1') {
+    plain.protocol = 'https:'
+  }
   plain.pathname = `/sub/${encodeURIComponent(token)}`
   plain.searchParams.delete('target')
   plain.searchParams.set('target', targetToSubTarget(targetId))

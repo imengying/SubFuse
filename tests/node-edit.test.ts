@@ -218,13 +218,14 @@ describe('节点编辑', () => {
     expect(await subText()).toContain('8443')
   }, 120_000)
 
-  test('改传输层（+ 改回端口）也会重算身份', async () => {
-    const res = await edit({ node_key: hkKey, network: 'ws', ws_path: '/ws' })
+  test('改传输层与 ALPN（数组）正常工作并重算身份', async () => {
+    const res = await edit({ node_key: hkKey, network: 'ws', ws_path: '/ws', alpn: ['h2', 'http/1.1'] })
     expect(res.status).toBe(200)
     const body = await json(res)
     expect(body.rekeyed).toBe(true)
     const text = await subText()
     expect(text).toContain('/ws')
+    expect(text).toContain('h2')
     hkKey = String(body.node_key)
   }, 120_000)
 

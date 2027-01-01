@@ -39,7 +39,7 @@ interface EditPayload {
   obfs?: string
   obfs_password?: string
   sni?: string
-  alpn?: string
+  alpn?: string[]
   fingerprint?: string
   skip_cert_verify?: boolean
   tls?: boolean
@@ -149,8 +149,14 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
     if (fingerprint.value.trim() !== (typeof tls.fingerprint === 'string' ? tls.fingerprint : '')) {
       payload.fingerprint = fingerprint.value.trim()
     }
-    const prevAlpn = Array.isArray(tls.alpn) ? (tls.alpn as string[]).join(',') : ''
-    if (alpn.value.trim() !== prevAlpn) payload.alpn = alpn.value.trim()
+    const prevAlpn = Array.isArray(tls.alpn)
+      ? (tls.alpn as string[]).map((v) => v.trim()).filter(Boolean)
+      : []
+    const nextAlpn = alpn.value
+      .split(',')
+      .map((v) => v.trim())
+      .filter(Boolean)
+    if (nextAlpn.join(',') !== prevAlpn.join(',')) payload.alpn = nextAlpn
     if (skipCert.checked !== (tls.skip_cert_verify === true)) payload.skip_cert_verify = skipCert.checked
     if (realityPk.value.trim() !== (typeof tls.reality_public_key === 'string' ? tls.reality_public_key : '')) {
       payload.reality_public_key = realityPk.value.trim()

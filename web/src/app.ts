@@ -53,12 +53,21 @@ export function bootApp(root: HTMLElement): void {
   const api: ApiClient = createApiClient({
     onUnauthorized: () => {
       state = null
-      render()
+      void api
+        .get<{ authenticated: boolean; turnstileSiteKey?: string }>('/api/auth/session')
+        .then((session) => {
+          turnstileSiteKey = session.turnstileSiteKey ?? ''
+        })
+        .catch(() => undefined)
+        .finally(() => render())
     },
   })
 
   async function loadState(): Promise<void> {
     state = await api.get<AppState>('/api/state')
+    if (state.turnstileSiteKey !== undefined) {
+      turnstileSiteKey = state.turnstileSiteKey
+    }
   }
 
   async function loadNodes(): Promise<void> {
@@ -143,7 +152,8 @@ export function bootApp(root: HTMLElement): void {
       title: '退出登录',
       onClick: async () => {
         try {
-          await api.post('/api/auth/logout')
+          const res = await api.post<{ ok: boolean; turnstileSiteKey?: string }>('/api/auth/logout')
+          if (res?.turnstileSiteKey !== undefined) turnstileSiteKey = res.turnstileSiteKey
         } catch {
           // 即使登出请求失败，也把本地状态清掉
         }

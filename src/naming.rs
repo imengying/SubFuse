@@ -20,6 +20,7 @@ pub fn template_values(n: &NodeIR, source_name: &str, index: usize) -> Vec<(&'st
         ("server", n.server.clone()),
         ("port", n.port.to_string()),
         ("sourceName", source_name.to_string()),
+        ("source", source_name.to_string()),
         ("flag", flag),
         ("region", region_code.clone()),
         ("regionCode", region_code),

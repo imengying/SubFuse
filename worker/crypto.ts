@@ -12,7 +12,7 @@ const encoder = new TextEncoder()
 
 export interface KeyRing {
   /** 第一把用于加密，全部用于解密 */
-  keys: { kid: string; raw: Uint8Array }[]
+  keys: { raw: Uint8Array }[]
 }
 
 export function parseMasterKeys(value: string | undefined): KeyRing {
@@ -24,10 +24,32 @@ export function parseMasterKeys(value: string | undefined): KeyRing {
   for (const part of parts) {
     const raw = decodeKeyMaterial(part)
     if (!raw || raw.length < 32) continue
-    const kid = raw.slice(0, 8).reduce((acc, b) => acc + b.toString(16).padStart(2, '0'), '')
-    keys.push({ kid, raw })
+    keys.push({ raw })
   }
   return { keys }
+}
+
+const kidCache = new WeakMap<KeyRing, Map<number, string>>()
+
+/** 单向派生 key id（SHA-256 前 8 字节 hex），避免在密文前缀里暴露 MASTER_KEY 原字节 */
+async function getKid(ring: KeyRing, index: number): Promise<string> {
+  let perRing = kidCache.get(ring)
+  if (!perRing) {
+    perRing = new Map()
+    kidCache.set(ring, perRing)
+  }
+  const cached = perRing.get(index)
+  if (cached) return cached
+  const root = ring.keys[index]
+  if (!root) throw new Error('MASTER_KEY 未配置')
+  const prefix = encoder.encode('subfuse:kid:v1:')
+  const material = new Uint8Array(prefix.length + root.raw.length)
+  material.set(prefix, 0)
+  material.set(root.raw, prefix.length)
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buf(material)))
+  const kid = [...digest.slice(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('')
+  perRing.set(index, kid)
+  return kid
 }
 
 function decodeKeyMaterial(text: string): Uint8Array | null {
@@ -131,7 +153,7 @@ function buf(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
 
 export async function seal(ring: KeyRing, plaintext: string, ctx: SealContext): Promise<string> {
   if (ring.keys.length === 0) throw new Error('MASTER_KEY 未配置')
-  const key = await getKey(ring, 0, 'static')
+  const [key, kid] = await Promise.all([getKey(ring, 0, 'static'), getKid(ring, 0)])
   const nonce = buf(randomBytes(12))
   const ct = new Uint8Array(
     await crypto.subtle.encrypt(
@@ -143,14 +165,15 @@ export async function seal(ring: KeyRing, plaintext: string, ctx: SealContext): 
   const combined = new Uint8Array(nonce.length + ct.length)
   combined.set(nonce, 0)
   combined.set(ct, nonce.length)
-  return `v1:${ring.keys[0].kid}:${toBase64Url(combined)}`
+  return `v1:${kid}:${toBase64Url(combined)}`
 }
 
 export async function open(ring: KeyRing, ciphertext: string, ctx: SealContext): Promise<string> {
   const parts = ciphertext.split(':')
   if (parts.length !== 3 || parts[0] !== 'v1') throw new Error('密文格式无效')
   const [, kid, payload] = parts
-  const index = ring.keys.findIndex((k) => k.kid === kid)
+  const kids = await Promise.all(ring.keys.map((_, i) => getKid(ring, i)))
+  const index = kids.findIndex((k) => k === kid)
   if (index < 0) throw new Error('密文 key id 不匹配（MASTER_KEY 可能已轮换）')
   const bytes = fromBase64Url(payload)
   if (bytes.length < 12 + 16) throw new Error('密文长度无效')
@@ -171,19 +194,17 @@ export async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** 恒定时间字符串比较：先各自 SHA-256 归一长度，再逐字节异或累加 */
+/** 恒定时间字符串比较：各自 SHA-256 归一到 32 字节后再逐字节异或（无长度侧信道） */
 export async function timingSafeEqual(a: string, b: string): Promise<boolean> {
-  const [ha, hb] = await Promise.all([sha256Hex(a), sha256Hex(b)])
-  if (ha.length !== hb.length) return false
+  const [da, db] = await Promise.all([
+    crypto.subtle.digest('SHA-256', buf(encoder.encode(a))),
+    crypto.subtle.digest('SHA-256', buf(encoder.encode(b))),
+  ])
+  const ba = new Uint8Array(da)
+  const bb = new Uint8Array(db)
   let diff = 0
-  for (let i = 0; i < ha.length; i++) diff |= ha.charCodeAt(i) ^ hb.charCodeAt(i)
-  // 先比归一后的哈希，再比原文长度，避免「'abc' 与 'abc\0' 之类」边界差异
-  const ea = encoder.encode(a)
-  const eb = encoder.encode(b)
-  let lenDiff = ea.length ^ eb.length
-  const n = Math.max(ea.length, eb.length)
-  for (let i = 0; i < n; i++) lenDiff |= (ea[i] ?? 0) ^ (eb[i] ?? 0)
-  return diff === 0 && lenDiff === 0
+  for (let i = 0; i < ba.length; i++) diff |= ba[i] ^ bb[i]
+  return diff === 0
 }
 
 /** 会话 / Token 的 HMAC-SHA256 签名（Worker 用 WebCrypto） */

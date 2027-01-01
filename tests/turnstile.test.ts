@@ -160,6 +160,11 @@ describe('设置接口', () => {
     expect(JSON.stringify(settings)).not.toContain(SECRET_KEY)
     expect((settings.turnstile as { site_key: string }).site_key).toBe(SITE_KEY)
     expect(await sessionSiteKey(h)).toBe(SITE_KEY)
+
+    const state = (await (await api(h, '/api/state')).json()) as { turnstileSiteKey?: string }
+    expect(state.turnstileSiteKey).toBe(SITE_KEY)
+    const logout = (await (await api(h, '/api/auth/logout', { method: 'POST' })).json()) as { turnstileSiteKey?: string }
+    expect(logout.turnstileSiteKey).toBe(SITE_KEY)
   })
 
   test('不传 secret_key 时保持原私钥不变（不必每次保存都重填）', async () => {

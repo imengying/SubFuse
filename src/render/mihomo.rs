@@ -76,7 +76,7 @@ fn push_list(out: &mut String, indent: &str, key: &str, items: &[String]) {
 
 /// 渲染单个节点的 Mihomo YAML 片段。
 pub fn render_proxy(out: &mut String, n: &NodeIR) {
-    let ind = "  ";
+    let ind = "    ";
     out.push_str("  - name: ");
     out.push_str(&yaml_quote(&n.name));
     out.push('\n');
@@ -202,7 +202,7 @@ pub fn render_proxy(out: &mut String, n: &NodeIR) {
                 out.push_str(ind);
                 out.push_str("reserved:\n");
                 for b in &n.reserved {
-                    out.push_str("    - ");
+                    out.push_str("      - ");
                     out.push_str(&b.to_string());
                     out.push('\n');
                 }
@@ -256,17 +256,17 @@ fn render_tls(out: &mut String, ind: &str, tls: &Tls, protocol: &str) {
         out.push_str(ind);
         out.push_str("reality-opts:\n");
         if !tls.reality_public_key.is_empty() {
-            push_scalar(out, "    ", "public-key", &tls.reality_public_key);
+            push_scalar(out, "      ", "public-key", &tls.reality_public_key);
         }
         if !tls.reality_short_id.is_empty() {
-            push_scalar(out, "    ", "short-id", &tls.reality_short_id);
+            push_scalar(out, "      ", "short-id", &tls.reality_short_id);
         }
     }
     if !tls.ech.is_empty() {
         out.push_str(ind);
         out.push_str("ech-opts:\n");
-        push_scalar(out, "    ", "enable", "true");
-        push_scalar(out, "    ", "config", &tls.ech);
+        push_bool(out, "      ", "enable", true);
+        push_scalar(out, "      ", "config", &tls.ech);
     }
     if !tls.certificate_pin_sha256.is_empty() {
         push_scalar(out, ind, "fingerprint", &tls.certificate_pin_sha256);
@@ -284,47 +284,47 @@ fn render_transport(out: &mut String, ind: &str, t: &Transport) {
             out.push_str(ind);
             out.push_str("ws-opts:\n");
             if !t.ws_path.is_empty() {
-                push_scalar(out, "    ", "path", &t.ws_path);
+                push_scalar(out, "      ", "path", &t.ws_path);
             }
             if !t.ws_host.is_empty() {
-                out.push_str("    headers:\n");
-                push_scalar(out, "      ", "Host", &t.ws_host);
+                out.push_str("      headers:\n");
+                push_scalar(out, "        ", "Host", &t.ws_host);
             }
             if let Some(ed) = t.ws_early_data {
-                push_num(out, "    ", "max-early-data", ed);
+                push_num(out, "      ", "max-early-data", ed);
             }
         }
         "grpc" => {
             out.push_str(ind);
             out.push_str("grpc-opts:\n");
             if !t.grpc_service_name.is_empty() {
-                push_scalar(out, "    ", "grpc-service-name", &t.grpc_service_name);
+                push_scalar(out, "      ", "grpc-service-name", &t.grpc_service_name);
             }
         }
         "h2" => {
             out.push_str(ind);
             out.push_str("h2-opts:\n");
             if !t.h2_path.is_empty() {
-                push_scalar(out, "    ", "path", &t.h2_path);
+                push_scalar(out, "      ", "path", &t.h2_path);
             }
-            push_list(out, "    ", "host", &t.h2_host);
+            push_list(out, "      ", "host", &t.h2_host);
         }
         "http" => {
             out.push_str(ind);
             out.push_str("http-opts:\n");
             if !t.http_method.is_empty() {
-                push_scalar(out, "    ", "method", &t.http_method);
+                push_scalar(out, "      ", "method", &t.http_method);
             }
-            push_list(out, "    ", "path", &t.http_path);
+            push_list(out, "      ", "path", &t.http_path);
             if !t.http_headers.is_empty() {
-                out.push_str("    headers:\n");
+                out.push_str("      headers:\n");
                 let mut keys: Vec<&String> = t.http_headers.keys().collect();
                 keys.sort();
                 for k in keys {
-                    out.push_str("      ");
+                    out.push_str("        ");
                     out.push_str(k);
                     out.push_str(":\n");
-                    out.push_str("        - ");
+                    out.push_str("          - ");
                     out.push_str(&yaml_quote(&t.http_headers[k]));
                     out.push('\n');
                 }
@@ -334,18 +334,18 @@ fn render_transport(out: &mut String, ind: &str, t: &Transport) {
             out.push_str(ind);
             out.push_str("xhttp-opts:\n");
             if !t.xhttp_path.is_empty() {
-                push_scalar(out, "    ", "path", &t.xhttp_path);
+                push_scalar(out, "      ", "path", &t.xhttp_path);
             }
             if !t.xhttp_host.is_empty() {
-                push_scalar(out, "    ", "host", &t.xhttp_host);
+                push_scalar(out, "      ", "host", &t.xhttp_host);
             }
             if !t.xhttp_mode.is_empty() {
-                push_scalar(out, "    ", "mode", &t.xhttp_mode);
+                push_scalar(out, "      ", "mode", &t.xhttp_mode);
             }
             let mut keys: Vec<&String> = t.xhttp_extra.keys().collect();
             keys.sort();
             for k in keys {
-                push_scalar(out, "    ", k, &t.xhttp_extra[k]);
+                push_scalar(out, "      ", k, &t.xhttp_extra[k]);
             }
         }
         _ => {}
@@ -531,5 +531,41 @@ mod tests {
         let a = render_mihomo(&p, "full", "x");
         let b = render_mihomo(&p, "full", "x");
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn rendered_mihomo_yaml_has_valid_indentation_and_roundtrips() {
+        let p = sample_plan();
+        let yaml = render_mihomo(&p, "full", "x");
+        assert!(yaml.contains("  - name: 节点 A\n    type: vless\n    server: example.com\n    port: 443\n"));
+        assert!(yaml.contains("    reality-opts:\n      public-key: PUBKEY\n      short-id: abcd\n"));
+        let (parsed, warnings) = crate::parse::yaml::parse_clash_yaml(&yaml);
+        assert!(warnings.is_empty(), "warnings: {warnings:?}");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].name, "节点 A");
+        assert_eq!(parsed[0].server, "example.com");
+        assert_eq!(parsed[0].port, 443);
+        assert_eq!(parsed[0].tls.reality_public_key, "PUBKEY");
+        assert_eq!(parsed[0].tls.reality_short_id, "abcd");
+    }
+
+    #[test]
+    fn ech_opts_emits_boolean_enable() {
+        let n = NodeIR {
+            name: "ECH".into(),
+            protocol: "vless".into(),
+            server: "example.com".into(),
+            port: 443,
+            uuid: "u".into(),
+            tls: Tls {
+                enabled: true,
+                ech: "cfg".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut out = String::new();
+        render_proxy(&mut out, &n);
+        assert!(out.contains("    ech-opts:\n      enable: true\n      config: cfg\n"));
     }
 }

@@ -5,40 +5,81 @@ use crate::ir::{NodeIR, Tls, Transport};
 use crate::resolve::PlanResponse;
 use serde_json::{Map, Value, json};
 
+fn parse_mbps(raw: &str) -> Option<u32> {
+    let digits: String = raw.trim().chars().take_while(|c| c.is_ascii_digit()).collect();
+    let v = digits.parse::<u32>().ok()?;
+    (v > 0).then_some(v)
+}
+
+fn format_cidr(addr: &str, default_prefix: u8) -> String {
+    let trimmed = addr.trim();
+    if trimmed.contains('/') {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}/{default_prefix}")
+    }
+}
+
 fn vless_or_vmess_network(t: &Transport) -> (&str, Option<Value>) {
     match t.network() {
-        "ws" => (
-            "ws",
-            Some(json!({
-                "type": "ws",
-                "path": if t.ws_path.is_empty() { "/" } else { &t.ws_path },
-                "headers": if t.ws_host.is_empty() { None::<Value> } else { Some(json!({"Host": t.ws_host})) },
-                "max_early_data": t.ws_early_data,
-            })),
-        ),
-        "grpc" => (
-            "grpc",
-            Some(json!({
-                "type": "grpc",
-                "service_name": t.grpc_service_name,
-            })),
-        ),
-        "h2" => (
-            "http",
-            Some(json!({
-                "type": "http",
-                "host": t.h2_host,
-                "path": t.h2_path,
-            })),
-        ),
-        "http" => (
-            "http",
-            Some(json!({
-                "type": "http",
-                "host": t.h2_host,
-                "path": if t.http_path.is_empty() { String::new() } else { t.http_path.join(",") },
-            })),
-        ),
+        "ws" => {
+            let mut m = Map::new();
+            m.insert("type".into(), json!("ws"));
+            m.insert("path".into(), json!(if t.ws_path.is_empty() { "/" } else { &t.ws_path }));
+            if !t.ws_host.is_empty() {
+                m.insert("headers".into(), json!({"Host": t.ws_host}));
+            }
+            if let Some(ed) = t.ws_early_data {
+                m.insert("max_early_data".into(), json!(ed));
+            }
+            ("ws", Some(Value::Object(m)))
+        }
+        "grpc" => {
+            let mut m = Map::new();
+            m.insert("type".into(), json!("grpc"));
+            if !t.grpc_service_name.is_empty() {
+                m.insert("service_name".into(), json!(t.grpc_service_name));
+            }
+            ("grpc", Some(Value::Object(m)))
+        }
+        "h2" => {
+            let mut m = Map::new();
+            m.insert("type".into(), json!("http"));
+            if !t.h2_host.is_empty() {
+                m.insert("host".into(), json!(t.h2_host));
+            }
+            if !t.h2_path.is_empty() {
+                m.insert("path".into(), json!(t.h2_path));
+            }
+            ("http", Some(Value::Object(m)))
+        }
+        "http" => {
+            let mut m = Map::new();
+            m.insert("type".into(), json!("http"));
+            let host_header = t
+                .http_headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("host"))
+                .map(|(_, v)| v.as_str())
+                .unwrap_or("");
+            let hosts: Vec<String> = host_header
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !hosts.is_empty() {
+                m.insert("host".into(), json!(hosts));
+            }
+            if let Some(first_path) = t.http_path.first()
+                && !first_path.is_empty()
+            {
+                m.insert("path".into(), json!(first_path));
+            }
+            if !t.http_method.is_empty() {
+                m.insert("method".into(), json!(t.http_method));
+            }
+            ("http", Some(Value::Object(m)))
+        }
         _ => ("tcp", None),
     }
 }
@@ -163,11 +204,11 @@ pub fn outbound_for(n: &NodeIR, target: Target) -> Option<Value> {
                 }
                 m.insert("obfs".into(), Value::Object(obfs));
             }
-            if !n.up.is_empty() {
-                m.insert("up_mbps".into(), json!(n.up.parse::<u32>().unwrap_or(0)));
+            if let Some(up) = parse_mbps(&n.up) {
+                m.insert("up_mbps".into(), json!(up));
             }
-            if !n.down.is_empty() {
-                m.insert("down_mbps".into(), json!(n.down.parse::<u32>().unwrap_or(0)));
+            if let Some(down) = parse_mbps(&n.down) {
+                m.insert("down_mbps".into(), json!(down));
             }
             if let Some(tls) = tls_object(&n.tls, target) {
                 m.insert("tls".into(), tls);
@@ -214,16 +255,19 @@ pub fn outbound_for(n: &NodeIR, target: Target) -> Option<Value> {
             }
         }
         "wireguard" => {
+            // sing-box 1.12+ 移除 legacy wireguard outbound，统一放在顶层 endpoints
+            if target == Target::SingBox112 {
+                return None;
+            }
             m.insert("type".into(), json!("wireguard"));
             m.remove("server");
             m.remove("server_port");
-            m.insert("interface_name".into(), json!("wg0"));
             let mut local = Vec::new();
             if !n.local_address_v4.is_empty() {
-                local.push(json!(format!("{}/32", n.local_address_v4)));
+                local.push(json!(format_cidr(&n.local_address_v4, 32)));
             }
             if !n.local_address_v6.is_empty() {
-                local.push(json!(format!("{}/128", n.local_address_v6)));
+                local.push(json!(format_cidr(&n.local_address_v6, 128)));
             }
             let mut peer = Map::new();
             peer.insert("server".into(), json!(n.server));
@@ -235,10 +279,6 @@ pub fn outbound_for(n: &NodeIR, target: Target) -> Option<Value> {
             if !n.reserved.is_empty() {
                 peer.insert("reserved".into(), json!(n.reserved));
             }
-            let mut mtu = Map::new();
-            mtu.insert("mtu".into(), json!(n.mtu.unwrap_or(1420)));
-            mtu.insert("address".into(), json!(local));
-            mtu.insert("private_key".into(), json!(n.private_key));
             m.insert("local_address".into(), json!(local));
             m.insert("private_key".into(), json!(n.private_key));
             if let Some(mtu_v) = n.mtu {
@@ -273,38 +313,69 @@ pub fn outbound_for(n: &NodeIR, target: Target) -> Option<Value> {
     Some(Value::Object(m))
 }
 
+/// sing-box 1.12+ 原生 WireGuard endpoint 形态。
+pub fn wireguard_endpoint(n: &NodeIR) -> Value {
+    let mut local = Vec::new();
+    if !n.local_address_v4.is_empty() {
+        local.push(json!(format_cidr(&n.local_address_v4, 32)));
+    }
+    if !n.local_address_v6.is_empty() {
+        local.push(json!(format_cidr(&n.local_address_v6, 128)));
+    }
+    let mut peer = Map::new();
+    peer.insert("address".into(), json!(n.server));
+    peer.insert("port".into(), json!(n.port));
+    peer.insert("public_key".into(), json!(n.public_key));
+    if !n.preshared_key.is_empty() {
+        peer.insert("pre_shared_key".into(), json!(n.preshared_key));
+    }
+    peer.insert("allowed_ips".into(), json!(["0.0.0.0/0", "::/0"]));
+    if !n.reserved.is_empty() {
+        peer.insert("reserved".into(), json!(n.reserved));
+    }
+    let mut m = Map::new();
+    m.insert("type".into(), json!("wireguard"));
+    m.insert("tag".into(), json!(n.name));
+    m.insert("address".into(), json!(local));
+    m.insert("private_key".into(), json!(n.private_key));
+    if let Some(mtu_v) = n.mtu {
+        m.insert("mtu".into(), json!(mtu_v));
+    }
+    m.insert("peers".into(), json!([Value::Object(peer)]));
+    Value::Object(m)
+}
+
+fn normalize_tag(name: &str) -> String {
+    if name == "DIRECT" {
+        "direct".into()
+    } else {
+        name.to_string()
+    }
+}
+
 fn group_outbound(g: &crate::resolve::ResolvedGroup) -> Value {
+    // sing-box 官方只有 selector 与 urltest（无 loadbalance 类型）
     let outbound_type = match g.group_type.as_str() {
-        "url-test" | "fallback" => "urltest",
-        "load-balance" => "loadbalance",
+        "url-test" | "fallback" | "load-balance" => "urltest",
         _ => "selector",
     };
+    let mut proxies: Vec<String> = Vec::with_capacity(g.proxies.len());
+    for p in &g.proxies {
+        let tag = normalize_tag(p);
+        if !proxies.contains(&tag) {
+            proxies.push(tag);
+        }
+    }
     let mut m = Map::new();
     m.insert("type".into(), json!(outbound_type));
     m.insert("tag".into(), json!(g.name));
-    m.insert("outbounds".into(), json!(g.proxies));
-    match g.group_type.as_str() {
-        "url-test" | "fallback" => {
-            m.insert(
-                "url".into(),
-                json!(g.test_url.clone().unwrap_or_else(|| "http://www.gstatic.com/generate_204".into())),
-            );
-            m.insert("interval".into(), json!(format!("{}s", g.interval.unwrap_or(300))));
-        }
-        "load-balance" => {
-            let strategy = match g.strategy.as_deref() {
-                Some("round-robin") => "round-robin",
-                Some("consistent-hashing") => "consistent-hashing",
-                _ => "consistent-hashing",
-            };
-            m.insert(
-                "url".into(),
-                json!(g.test_url.clone().unwrap_or_else(|| "http://www.gstatic.com/generate_204".into())),
-            );
-            m.insert("interval".into(), json!(format!("{}s", g.interval.unwrap_or(300))));
-            m.insert("strategy".into(), json!(strategy));
-        }
-        _ => {}
+    m.insert("outbounds".into(), json!(proxies));
+    if outbound_type == "urltest" {
+        m.insert(
+            "url".into(),
+            json!(g.test_url.clone().unwrap_or_else(|| "http://www.gstatic.com/generate_204".into())),
+        );
+        m.insert("interval".into(), json!(format!("{}s", g.interval.unwrap_or(300))));
     }
     Value::Object(m)
 }
@@ -312,8 +383,11 @@ fn group_outbound(g: &crate::resolve::ResolvedGroup) -> Value {
 /// 渲染完整 sing-box 配置（1.11 / 1.12+）。
 pub fn render_singbox(plan: &PlanResponse, target: Target, mode: &str) -> Value {
     let mut outbounds: Vec<Value> = Vec::new();
+    let mut endpoints: Vec<Value> = Vec::new();
     for n in &plan.nodes {
-        if let Some(o) = outbound_for(&n.ir, target) {
+        if target == Target::SingBox112 && n.ir.protocol == "wireguard" {
+            endpoints.push(wireguard_endpoint(&n.ir));
+        } else if let Some(o) = outbound_for(&n.ir, target) {
             outbounds.push(o);
         }
     }
@@ -324,16 +398,35 @@ pub fn render_singbox(plan: &PlanResponse, target: Target, mode: &str) -> Value 
         outbounds.push(json!({"type": "direct", "tag": "direct"}));
     }
     if mode == "nodes" {
-        return Value::Array(outbounds);
+        if endpoints.is_empty() {
+            return Value::Array(outbounds);
+        }
+        return json!({
+            "endpoints": endpoints,
+            "outbounds": outbounds,
+        });
     }
+
+    let first_group = plan
+        .groups
+        .first()
+        .map(|g| normalize_tag(&g.name))
+        .unwrap_or_else(|| "direct".into());
 
     let mut root = Map::new();
     root.insert("log".into(), json!({"level": "info"}));
     if target == Target::SingBox112 {
+        let mut dns_server = Map::new();
+        dns_server.insert("tag".into(), json!("dns_proxy"));
+        dns_server.insert("type".into(), json!("udp"));
+        dns_server.insert("server".into(), json!("1.1.1.1"));
+        if first_group != "direct" {
+            dns_server.insert("detour".into(), json!(first_group));
+        }
         root.insert(
             "dns".into(),
             json!({
-                "servers": [{"tag": "dns_proxy", "address": "1.1.1.1", "detour": "selector"}],
+                "servers": [Value::Object(dns_server)],
                 "final": "dns_proxy"
             }),
         );
@@ -346,12 +439,10 @@ pub fn render_singbox(plan: &PlanResponse, target: Target, mode: &str) -> Value 
             }),
         );
     }
+    if !endpoints.is_empty() {
+        root.insert("endpoints".into(), Value::Array(endpoints));
+    }
     root.insert("outbounds".into(), Value::Array(outbounds));
-    let first_group = plan
-        .groups
-        .first()
-        .map(|g| g.name.clone())
-        .unwrap_or_else(|| "direct".into());
     root.insert(
         "route".into(),
         json!({
@@ -466,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn wireguard_outbound_shapes() {
+    fn wireguard_uses_endpoints_on_112_and_outbounds_on_111_without_double_cidr() {
         let n = NodeIR {
             name: "W".into(),
             protocol: "wireguard".into(),
@@ -474,11 +565,94 @@ mod tests {
             port: 51820,
             private_key: "priv".into(),
             public_key: "pub".into(),
-            local_address_v4: "192.0.2.2".into(),
+            local_address_v4: "192.0.2.2/32".into(),
             ..Default::default()
         };
-        let v = outbound_for(&n, Target::SingBox112).unwrap();
-        assert_eq!(v["type"], "wireguard");
-        assert_eq!(v["peers"][0]["public_key"], "pub");
+        let v111 = outbound_for(&n, Target::SingBox111).unwrap();
+        assert_eq!(v111["type"], "wireguard");
+        assert_eq!(v111["local_address"][0], "192.0.2.2/32");
+        assert_eq!(v111["peers"][0]["public_key"], "pub");
+
+        assert!(outbound_for(&n, Target::SingBox112).is_none());
+        let full112 = render_singbox(&plan_with(n), Target::SingBox112, "full");
+        assert_eq!(full112["endpoints"][0]["type"], "wireguard");
+        assert_eq!(full112["endpoints"][0]["address"][0], "192.0.2.2/32");
+        assert_eq!(full112["endpoints"][0]["peers"][0]["address"], "example.com");
+    }
+
+    #[test]
+    fn singbox_112_tags_dns_detour_and_direct_are_consistent() {
+        let n = NodeIR {
+            name: "T".into(),
+            protocol: "trojan".into(),
+            server: "example.com".into(),
+            port: 443,
+            password: "pw".into(),
+            ..Default::default()
+        };
+        let p = plan_with(n);
+        let v = render_singbox(&p, Target::SingBox112, "full");
+        assert_eq!(v["dns"]["servers"][0]["type"], "udp");
+        assert_eq!(v["dns"]["servers"][0]["server"], "1.1.1.1");
+        assert_eq!(v["dns"]["servers"][0]["detour"], "选择");
+        let group = v["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["tag"] == "选择")
+            .unwrap();
+        let refs: Vec<&str> = group["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|x| x.as_str())
+            .collect();
+        assert!(refs.contains(&"direct"));
+        assert!(!refs.contains(&"DIRECT"));
+    }
+
+    #[test]
+    fn singbox_parses_hysteria2_mbps_and_http_transport_and_omits_ws_nulls() {
+        let hy2 = NodeIR {
+            name: "H".into(),
+            protocol: "hysteria2".into(),
+            server: "example.com".into(),
+            port: 443,
+            password: "pw".into(),
+            up: "100 Mbps".into(),
+            down: "200mbps".into(),
+            ..Default::default()
+        };
+        let o = outbound_for(&hy2, Target::SingBox112).unwrap();
+        assert_eq!(o["up_mbps"], 100);
+        assert_eq!(o["down_mbps"], 200);
+
+        let mut ws = NodeIR {
+            name: "WS".into(),
+            protocol: "vless".into(),
+            server: "example.com".into(),
+            port: 443,
+            uuid: "u".into(),
+            ..Default::default()
+        };
+        ws.transport.network = "ws".into();
+        let ow = outbound_for(&ws, Target::SingBox112).unwrap();
+        assert!(ow["transport"].get("headers").is_none());
+        assert!(ow["transport"].get("max_early_data").is_none());
+
+        let mut http = NodeIR {
+            name: "HTTP".into(),
+            protocol: "vless".into(),
+            server: "example.com".into(),
+            port: 443,
+            uuid: "u".into(),
+            ..Default::default()
+        };
+        http.transport.network = "http".into();
+        http.transport.http_path = vec!["/a".into()];
+        http.transport.http_headers.insert("Host".into(), "cdn.example.com".into());
+        let oh = outbound_for(&http, Target::SingBox112).unwrap();
+        assert_eq!(oh["transport"]["host"][0], "cdn.example.com");
+        assert_eq!(oh["transport"]["path"], "/a");
     }
 }

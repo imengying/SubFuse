@@ -92,7 +92,7 @@ export async function handleLogout(request: Request, env: Env): Promise<Response
   if (sid) {
     await env.DB.prepare('DELETE FROM sessions WHERE sid = ?').bind(sid).run()
   }
-  return json({ ok: true }, 200, {
+  return json({ ok: true, turnstileSiteKey: await turnstileSiteKey(env) }, 200, {
     'set-cookie': `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`,
   })
 }

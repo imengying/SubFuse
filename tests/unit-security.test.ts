@@ -19,6 +19,8 @@ describe('crypto: HKDF + AES-GCM seal/open', () => {
     const ctx = { table: 'nodes', column: 'ir_enc', key: 'node-1' }
     const ct = await seal(ring, '{"a":1}', ctx)
     expect(ct.startsWith('v1:')).toBe(true)
+    // kid 必须由单向哈希派生，不能暴露 MASTER_KEY 原始前缀字节
+    expect(ct.startsWith(`v1:${KEY_A.slice(0, 16)}:`)).toBe(false)
     expect(await open(ring, ct, ctx)).toBe('{"a":1}')
   })
 

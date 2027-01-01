@@ -66,7 +66,3 @@ export function toCacheableResponse(response: Response, ttlSeconds = CACHE_TTL_S
   return new Response(response.body, { status: response.status, headers })
 }
 
-export async function invalidateProfileCache(cache: CacheLike | null, keys: string[]): Promise<void> {
-  if (!cache) return
-  await Promise.all(keys.map((k) => cache.delete(k).catch(() => false)))
-}

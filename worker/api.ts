@@ -238,11 +238,17 @@ async function putSettings(request: Request, env: Env): Promise<Response> {
 
 async function getState(env: Env, request: Request): Promise<Response> {
   const ring = parseMasterKeys(env.MASTER_KEY)
-  const [sources, profiles] = await Promise.all([listSources(env), listProfiles(env, ring)])
+  const [sources, profiles, appName, siteKey] = await Promise.all([
+    listSources(env),
+    listProfiles(env, ring),
+    resolveAppName(env),
+    turnstileSiteKey(env),
+  ])
   return json({
     sources: sources.map(redactSource),
     profiles: await withShortCodes(env, profiles, request.url),
-    appName: await resolveAppName(env),
+    appName,
+    turnstileSiteKey: siteKey,
     masterKeyConfigured: ring.keys.length > 0,
     authenticated: true,
     ip: clientIp(request),
@@ -283,8 +289,8 @@ async function putSource(request: Request, env: Env, path: string): Promise<Resp
   }
   await updateSource(env, parseMasterKeys(env.MASTER_KEY), id, {
     name: body.name ?? existing.name,
-    kind: body.kind === 'manual' ? 'manual' : existing.kind,
-    url: body.url,
+    kind: existing.kind,
+    url: existing.kind === 'remote' ? body.url : undefined,
     enabled: body.enabled,
     fetch_interval_minutes: body.fetch_interval_minutes,
     user_agent: body.user_agent,
@@ -311,7 +317,7 @@ async function refreshSource(env: Env, path: string): Promise<Response> {
   // 与 Cron 共用同一条刷新链路（抓取 → 解析 → 合并 → 统计 → refresh_runs 审计）
   const result = await refreshOneSource(env, source)
   if (!result.ok) throw new ApiError(502, 'FETCH_FAILED', result.error ?? '抓取失败')
-  await pregenerateAll(env)
+  await pregenerateProfiles(env, result.affectedProfileIds ?? [])
   return json({
     ok: true,
     stats: {
@@ -459,7 +465,8 @@ async function importNodes(request: Request, env: Env): Promise<Response> {
   })
   if (!parsed.ok) throw new ApiError(500, 'PARSE_FAILED', parsed.error?.message ?? '解析失败')
   const result = parsed.results[0]
-  const stats = await refreshSourceNodes(env, ring, sourceId, result.nodes as never[], result.warnings.length)
+  // 导入操作为增量合并，不得把所选源里原有节点标为 stale
+  const stats = await refreshSourceNodes(env, ring, sourceId, result.nodes as never[], result.warnings, 'merge')
   await pregenerateProfiles(env, stats.affectedProfileIds)
   return json({ ok: true, source_id: sourceId, stats, warnings: result.warnings, parsed: result.stats })
 }

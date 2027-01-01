@@ -155,10 +155,36 @@ describe('SubFuse Worker 集成链路', () => {
     expect(payload.stats.added).toBe(3)
     expect(payload.warnings.length).toBe(0)
 
+    // 再次增量导入 1 条节点：不能把原有的 3 条节点标为 stale
+    const extra = await call('/api/nodes/import', {
+      method: 'POST',
+      body: JSON.stringify({
+        source_id: sourceId,
+        content: 'trojan://extra-pw@sg.example.com:443?security=tls#SG%20Extra',
+      }),
+    })
+    expect(extra.status).toBe(200)
+    const extraBody = await json(extra)
+    expect(extraBody.stats.added).toBe(1)
+    expect(extraBody.stats.staled).toBe(0)
+
     const nodes = await call(`/api/nodes?sourceId=${sourceId}`)
     const nodePayload = await json(nodes)
-    expect(nodePayload.nodes.length).toBe(3)
-    nodeKeys = nodePayload.nodes.map((n: Json) => n.node_key)
+    expect(nodePayload.nodes.length).toBe(4)
+    expect(nodePayload.nodes.every((n: Json) => n.status === 'active')).toBe(true)
+    // 删掉临时节点，保持后续断言的 3 节点基线
+    const extraNode = (nodePayload.nodes as Json[]).find((n) => n.name === 'SG Extra')
+    expect(extraNode).toBeTruthy()
+    const cleanExtra = await call('/api/cleanup', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'delete', node_keys: [extraNode!.node_key] }),
+    })
+    expect(cleanExtra.status).toBe(200)
+    await cleanExtra.arrayBuffer()
+
+    const after = await json(await call(`/api/nodes?sourceId=${sourceId}`))
+    expect(after.nodes.length).toBe(3)
+    nodeKeys = after.nodes.map((n: Json) => n.node_key)
     expect(nodeKeys.every((k: string) => k.length > 0)).toBe(true)
   })
 
@@ -238,7 +264,7 @@ describe('SubFuse Worker 集成链路', () => {
     const etag = res.headers.get('etag')!
     const body = await res.text()
     expect(body).toContain('proxies:')
-    expect(body).toContain('HK Node')
+    expect(body).toContain('  - name: HK Node\n    type: vless\n')
     expect(body).toContain('proxy-groups:')
     expect(body).toContain('全部节点')
 
@@ -270,12 +296,16 @@ describe('SubFuse Worker 集成链路', () => {
     expect(body).not.toContain('proxy-groups:')
   })
 
-  test('UA 识别 shadowrocket → base64 订阅', async () => {
+  test('UA 识别 shadowrocket 及 ?format=b64 → base64 订阅', async () => {
     const res = await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'Shadowrocket/2000' } })
     expect(res.status).toBe(200)
     const body = await res.text()
     const decoded = atob(body.trim())
     expect(decoded).toContain('vless://')
+
+    const b64 = await call(`/sub/${profileToken}?format=b64`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
+    expect(b64.status).toBe(200)
+    expect(atob((await b64.text()).trim())).toContain('vless://')
   })
 
   test('未知 token 返回 404', async () => {
@@ -317,6 +347,19 @@ describe('SubFuse Worker 集成链路', () => {
     const right = await call(`/sub/${profileToken}?key=k-123456`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
     expect(right.status).toBe(200)
     await right.arrayBuffer()
+
+    // /import/:token 同样受 access_key 保护
+    const importNoKey = await call(`/import/${profileToken}?target=mihomo`, {
+      headers: { 'user-agent': 'Mozilla/5.0 (iPhone) Safari/604.1' },
+    })
+    expect(importNoKey.status).toBe(401)
+    await importNoKey.arrayBuffer()
+
+    const importOk = await call(`/import/${profileToken}?target=mihomo&key=k-123456`, {
+      headers: { 'user-agent': 'Mozilla/5.0 (iPhone) Safari/604.1' },
+    })
+    expect(importOk.status).toBe(200)
+    await importOk.arrayBuffer()
   })
 
   test('encrypt_only 拒绝明文并允许 age 输出', async () => {
@@ -520,6 +563,46 @@ describe('SubFuse Worker 集成链路', () => {
     expect(run?.ok).toBe(1)
     expect(run?.added).toBe(3)
 
+    // 编辑已有远端源且不重传 url：保留原加密地址，正常更新名称
+    const editSrc = await call(`/api/sources/${remoteId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name: '远端源改名', enabled: true, fetch_interval_minutes: 360 }),
+    })
+    expect(editSrc.status).toBe(200)
+    await editSrc.arrayBuffer()
+
+    // 把远端源节点绑定到订阅，再模拟上游端口变化触发「别名继承」（验证外键顺序与绑定迁移）
+    const remoteNodes = (await json(await call(`/api/nodes?sourceId=${remoteId}`))).nodes as Json[]
+    const bindRes = await call(`/api/profiles/${profileId}/nodes`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        selections: remoteNodes.map((n, index) => ({ node_key: n.node_key, position: index })),
+      }),
+    })
+    expect(bindRes.status).toBe(200)
+    await bindRes.arrayBuffer()
+
+    setOutboundHandler((request) => {
+      if (request.url.startsWith('https://upstream.example.com/')) {
+        return new Response(
+          [
+            'vless://11111111-1111-4111-8111-111111111111@hk.example.com:8443?security=tls&type=ws&path=%2Fws#HK%20Node',
+            'trojan://pw@jp.example.com:443?security=tls#JP%20Node',
+            'ss://YWVzLTI1Ni1nY206cGFzcw@us.example.com:8388#US%20Node',
+          ].join('\n'),
+          { status: 200 },
+        )
+      }
+      return new Response('unexpected', { status: 500 })
+    })
+    const inheritedRefresh = await call(`/api/sources/${remoteId}/refresh`, { method: 'POST' })
+    expect(inheritedRefresh.status).toBe(200)
+    const inhBody = await json(inheritedRefresh)
+    expect(inhBody.stats.updated).toBe(1)
+    expect(inhBody.stats.staled).toBe(0)
+    const subAfterInherit = await (await call(`/sub/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })).text()
+    expect(subAfterInherit).toContain('port: 8443')
+
     // 清理：删除远端源
     const del = await call(`/api/sources/${remoteId}`, { method: 'DELETE' })
     expect(del.status).toBe(200)
@@ -546,8 +629,12 @@ describe('SubFuse Worker 集成链路', () => {
     expect(nodes.nodes.length).toBe(0)
     resetOutboundHandler()
 
+    // 0 节点的源删除时也必须真正从 sources 表移除
     const del = await call(`/api/sources/${badId}`, { method: 'DELETE' })
+    expect(del.status).toBe(200)
     await del.arrayBuffer()
+    const afterDel = (await json(await call('/api/sources'))).sources as Json[]
+    expect(afterDel.some((s) => s.id === badId)).toBe(false)
   })
 
   test('未知 token 的 404 会进入负缓存（第二次仍 404）', async () => {

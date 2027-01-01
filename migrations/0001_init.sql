@@ -192,15 +192,6 @@ CREATE TABLE refresh_runs (
 CREATE INDEX idx_refresh_runs_source ON refresh_runs (source_id, started_at DESC);
 
 -- ---------------------------------------------------------------------------
--- profile_cache_keys：已写入 Cache API 的 key（Cache API 无通配删除）
-CREATE TABLE profile_cache_keys (
-  cache_key  TEXT PRIMARY KEY,
-  profile_id INTEGER NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX idx_profile_cache_keys_profile ON profile_cache_keys (profile_id);
-
--- ---------------------------------------------------------------------------
 CREATE TABLE sessions (
   sid          TEXT PRIMARY KEY,
   ip           TEXT NOT NULL DEFAULT '',

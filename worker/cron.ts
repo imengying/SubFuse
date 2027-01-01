@@ -23,6 +23,7 @@ export interface RefreshOneResult {
   details?: unknown[]
   format?: string
   skipped?: string
+  affectedProfileIds?: number[]
 }
 
 export async function refreshOneSource(env: Env, source: SourceRow): Promise<RefreshOneResult> {
@@ -49,20 +50,18 @@ export async function refreshOneSource(env: Env, source: SourceRow): Promise<Ref
     })
     if (!parsed.ok) throw new Error(parsed.error?.message ?? '解析失败')
     const result = parsed.results[0]
-    const stats = await refreshSourceNodes(env, ring, source.id, result.nodes as never[], result.warnings.length)
+    const stats = await refreshSourceNodes(env, ring, source.id, result.nodes as never[], result.warnings, 'replace')
     const userinfo = parseUserinfo(fetched.headers['subscription-userinfo'])
 
     await env.DB.prepare(
       `UPDATE sources SET userinfo_upload = ?, userinfo_download = ?, userinfo_total = ?, userinfo_expire = ?,
-         last_warnings_json = ?, last_error = NULL, last_success_at = ?, updated_at = ? WHERE id = ?`,
+         updated_at = ? WHERE id = ?`,
     )
       .bind(
         userinfo.upload ?? null,
         userinfo.download ?? null,
         userinfo.total ?? null,
         userinfo.expire ?? null,
-        JSON.stringify(result.warnings),
-        now,
         now,
         source.id,
       )
@@ -79,6 +78,7 @@ export async function refreshOneSource(env: Env, source: SourceRow): Promise<Ref
       warnings: stats.warnings,
       details: result.warnings,
       format: result.format,
+      affectedProfileIds: stats.affectedProfileIds,
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : '抓取失败'

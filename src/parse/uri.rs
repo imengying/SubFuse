@@ -482,12 +482,16 @@ fn parse_ss(rest: &str) -> Result<NodeIR, String> {
     }
 
     if body.contains('@') {
-        // 先尝试 base64(method:password)@host:port
+        // 明文 method:password@host:port 含冒号（Base64 不会含冒号），先判断再走 Base64 解码
         let auth = parse_authority(body)?;
         let raw_info = percent_decode(&auth.userinfo);
-        let info = match b64_decode_lenient(&raw_info) {
-            Some(decoded) => String::from_utf8_lossy(&decoded).into_owned(),
-            None => raw_info.clone(),
+        let info = if raw_info.contains(':') {
+            raw_info
+        } else {
+            match b64_decode_lenient(&raw_info) {
+                Some(decoded) => String::from_utf8_lossy(&decoded).into_owned(),
+                None => raw_info,
+            }
         };
         let (method, password) = split_method_password(&info)?;
         return finish_ss(method, password, auth.host, auth.port, name, &params);
@@ -603,6 +607,24 @@ fn json_str(v: &serde_json::Value, keys: &[&str]) -> Option<String> {
     None
 }
 
+fn json_bool(v: &serde_json::Value, keys: &[&str]) -> Option<bool> {
+    for k in keys {
+        if let Some(val) = v.get(*k) {
+            match val {
+                serde_json::Value::Bool(b) => return Some(*b),
+                serde_json::Value::Number(n) => return Some(n.as_i64().unwrap_or(0) != 0),
+                serde_json::Value::String(s) => match s.trim().to_lowercase().as_str() {
+                    "1" | "true" | "yes" | "on" => return Some(true),
+                    "0" | "false" | "no" | "off" => return Some(false),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
 fn vmess_from_json(v: &serde_json::Value, name: String) -> Result<NodeIR, String> {
     let add = json_str(v, &["add", "address", "host"]).ok_or_else(|| "vmess 缺少地址".to_string())?;
     let port_raw = json_str(v, &["port"]).ok_or_else(|| "vmess 缺少端口".to_string())?;
@@ -652,8 +674,8 @@ fn vmess_from_json(v: &serde_json::Value, name: String) -> Result<NodeIR, String
     }
     apply_transport(&mut n.transport, &params);
 
-    let tls = json_str(v, &["tls"]).unwrap_or_default();
-    if tls == "tls" || tls == "reality" || tls == "xtls" {
+    let tls = json_str(v, &["tls"]).unwrap_or_default().to_lowercase();
+    if tls == "tls" || tls == "reality" || tls == "xtls" || json_bool(v, &["tls"]) == Some(true) {
         n.tls.enabled = true;
     }
     if let Some(sni) = json_str(v, &["sni", "peer"]) {
@@ -665,8 +687,8 @@ fn vmess_from_json(v: &serde_json::Value, name: String) -> Result<NodeIR, String
     if let Some(alpn) = json_str(v, &["alpn"]) {
         n.tls.alpn = split_list(&alpn);
     }
-    if let Some(allow) = json_str(v, &["allowInsecure", "verify_cert"])
-        && is_true(Some(&allow))
+    if json_bool(v, &["allowInsecure", "allow_insecure", "insecure", "skip-cert-verify"]) == Some(true)
+        || json_bool(v, &["verify_cert"]) == Some(false)
     {
         n.tls.skip_cert_verify = true;
     }
@@ -779,6 +801,29 @@ mod tests {
         assert_eq!(n2.cipher, "aes-128-gcm");
         assert_eq!(n2.server, "example.com");
         assert_eq!(n2.port, 8388);
+    }
+
+    #[test]
+    fn ss_plaintext_userinfo() {
+        let n = parse_uri("ss://aes-256-gcm:my-secret@example.com:8388#PlainSS").unwrap();
+        assert_eq!(n.cipher, "aes-256-gcm");
+        assert_eq!(n.password, "my-secret");
+        assert_eq!(n.name, "PlainSS");
+    }
+
+    #[test]
+    fn vmess_bool_allow_insecure_and_verify_cert_polarity() {
+        let j1 = r#"{"ps":"A","add":"example.com","port":443,"id":"u","tls":"tls","allowInsecure":true}"#;
+        let n1 = parse_uri(&format!("vmess://{}", crate::util::b64_encode_std(j1.as_bytes()))).unwrap();
+        assert!(n1.tls.skip_cert_verify);
+
+        let j2 = r#"{"ps":"B","add":"example.com","port":443,"id":"u","tls":"tls","verify_cert":true}"#;
+        let n2 = parse_uri(&format!("vmess://{}", crate::util::b64_encode_std(j2.as_bytes()))).unwrap();
+        assert!(!n2.tls.skip_cert_verify);
+
+        let j3 = r#"{"ps":"C","add":"example.com","port":443,"id":"u","tls":"tls","verify_cert":false}"#;
+        let n3 = parse_uri(&format!("vmess://{}", crate::util::b64_encode_std(j3.as_bytes()))).unwrap();
+        assert!(n3.tls.skip_cert_verify);
     }
 
     #[test]

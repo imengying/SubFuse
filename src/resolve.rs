@@ -317,9 +317,7 @@ fn resolve_groups(
         // 过滤规则：按来源/地区/关键词
         for node in nodes {
             if !g.filters.sources.is_empty()
-                && !node.source_name.is_empty()
-                && !g.filters.sources.iter().any(|s| s == &node.source_name || s == &node.source_id_str)
-                && !g.filters.sources.iter().any(|s| s == "*")
+                && !g.filters.sources.iter().any(|s| s == "*" || s == &node.source_name || s == &node.source_id_str)
             {
                 continue;
             }
@@ -371,11 +369,12 @@ fn resolve_groups(
         out.push(group);
     }
 
-    // 组间引用：按顺序把被引用组的名字插到引用组里（去重）
+    // 组间引用：按顺序把被引用组的名字插到引用组里（去重 + 循环引用拦截）
     let mut out_by_id: BTreeMap<i64, usize> = BTreeMap::new();
     for (idx, g) in sorted.iter().enumerate() {
         out_by_id.insert(g.id, idx);
     }
+    let mut ref_edges: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
     for g in &sorted {
         let Some(&idx) = out_by_id.get(&g.id) else {
             continue;
@@ -385,9 +384,11 @@ fn resolve_groups(
                 warnings.push(format!("策略组 {} 引用了不存在的组 {}", g.name, ref_id));
                 continue;
             };
-            if *ref_id == g.id {
+            if *ref_id == g.id || can_reach(&ref_edges, *ref_id, g.id) {
+                warnings.push(format!("策略组 {} 存在循环引用，已忽略 {}", g.name, ref_name));
                 continue;
             }
+            ref_edges.entry(g.id).or_default().push(*ref_id);
             let group = &mut out[idx];
             if !group.proxies.contains(ref_name) {
                 group.proxies.push(ref_name.clone());
@@ -395,18 +396,25 @@ fn resolve_groups(
         }
     }
 
-    // 空组兜底：剔除没有任何节点与引用的组引用；顶层空组回退 DIRECT
+    // 空组兜底：迭代剔除指向空组的引用，最终仍为空的组回退 DIRECT
     let names: BTreeSet<String> = out.iter().map(|g| g.name.clone()).collect();
-    let mut empty_names: BTreeSet<String> = BTreeSet::new();
-    for g in &out {
-        if g.proxies.is_empty() {
-            empty_names.insert(g.name.clone());
+    loop {
+        let empty_names: BTreeSet<String> = out
+            .iter()
+            .filter(|g| g.proxies.is_empty())
+            .map(|g| g.name.clone())
+            .collect();
+        let mut changed = false;
+        for g in out.iter_mut() {
+            let before = g.proxies.len();
+            g.proxies.retain(|p| !(names.contains(p) && empty_names.contains(p)) && p != &g.name);
+            if g.proxies.len() != before {
+                changed = true;
+            }
         }
-    }
-    for g in out.iter_mut() {
-        g.proxies.retain(|p| {
-            !(names.contains(p) && empty_names.contains(p)) && p != &g.name
-        });
+        if !changed {
+            break;
+        }
     }
     // 引用的空组被剔除后，顶层组若也空了 → 兜底 DIRECT
     for g in out.iter_mut() {
@@ -444,6 +452,25 @@ fn resolve_groups(
     }
 
     out
+}
+
+fn can_reach(edges: &BTreeMap<i64, Vec<i64>>, start: i64, goal: i64) -> bool {
+    let mut stack = vec![start];
+    let mut visited = BTreeSet::new();
+    while let Some(curr) = stack.pop() {
+        if curr == goal {
+            return true;
+        }
+        if !visited.insert(curr) {
+            continue;
+        }
+        if let Some(nexts) = edges.get(&curr) {
+            for &n in nexts {
+                stack.push(n);
+            }
+        }
+    }
+    false
 }
 
 fn normalize_group_type(t: &str) -> String {
@@ -616,5 +643,38 @@ mod tests {
         let p = plan(&req);
         assert_eq!(p.groups.len(), 1);
         assert_eq!(p.groups[0].proxies, vec!["DIRECT".to_string()]);
+    }
+
+    #[test]
+    fn cyclic_group_refs_are_broken_with_warning() {
+        let req = PlanRequest {
+            profile: ProfileSpec::default(),
+            nodes: vec![node("k1", "A", "vless")],
+            selections: vec![sel("k1", 0)],
+            groups: vec![
+                GroupSpec {
+                    id: 1,
+                    name: "组1".into(),
+                    group_type: "select".into(),
+                    position: 0,
+                    members: vec!["k1".into()],
+                    refs: vec![2],
+                    ..Default::default()
+                },
+                GroupSpec {
+                    id: 2,
+                    name: "组2".into(),
+                    group_type: "select".into(),
+                    position: 1,
+                    members: vec!["k1".into()],
+                    refs: vec![1],
+                    ..Default::default()
+                },
+            ],
+        };
+        let p = plan(&req);
+        let g2 = p.groups.iter().find(|g| g.name == "组2").unwrap();
+        assert!(!g2.proxies.contains(&"组1".to_string()));
+        assert!(p.warnings.iter().any(|w| w.contains("循环引用")));
     }
 }

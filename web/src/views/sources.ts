@@ -14,7 +14,10 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
     let kind: 'remote' | 'manual' = source?.kind ?? 'remote'
     let enabled = source ? source.enabled === 1 : true
     const nameInput = textInput(source?.name ?? '', '例如：机场 A')
-    const urlInput = textInput('', 'https://example.com/api/v1/client/subscribe?token=...')
+    const urlInput = textInput(
+      '',
+      source?.has_url ? '留空表示不修改现有地址' : 'https://example.com/api/v1/client/subscribe?token=...',
+    )
     urlInput.type = 'url'
     const intervalInput = el('input', {
       class: 'input',
@@ -54,7 +57,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
       'div',
       { class: 'stack' },
       field({ label: '名称' }, nameInput),
-      field({ label: '类型' }, kindSwitch),
+      source ? null : field({ label: '类型' }, kindSwitch),
       urlField,
       el(
         'div',
@@ -84,7 +87,8 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
               errorHost.append(note('名称不能为空', 'danger', { alert: true }))
               throw new Error('validation')
             }
-            if (kind === 'remote' && !urlInput.value.trim()) {
+            const nextUrl = urlInput.value.trim()
+            if (!source && kind === 'remote' && !nextUrl) {
               errorHost.append(note('远端源必须填写上游地址', 'danger', { alert: true }))
               throw new Error('validation')
             }
@@ -92,7 +96,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
               const body = {
                 name,
                 kind,
-                url: kind === 'remote' ? urlInput.value.trim() : undefined,
+                url: kind === 'remote' && nextUrl ? nextUrl : undefined,
                 enabled,
                 fetch_interval_minutes: Number(intervalInput.value) || 720,
                 user_agent: uaInput.value.trim() || null,

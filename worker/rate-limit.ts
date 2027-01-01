@@ -1,5 +1,5 @@
 /**
- * 限流：优先 Workers 原生 Rate Limiting binding，其次 D1 固定窗口计数。
+ * 限流：优先 Workers 原生 Rate Limiting binding，其次进程内固定窗口回退（带键数上限防泄漏）。
  * 策略常量与 wrangler.toml binding 的 limit/period 保持一致。
  */
 import type { Env } from './env'
@@ -20,12 +20,26 @@ export interface RateLimitResult {
   retryAfterSeconds: number
 }
 
+const MAX_MEMORY_BUCKETS = 10_000
 const memoryBuckets = new Map<string, { count: number; resetAt: number }>()
+
+function pruneMemoryBuckets(now: number): void {
+  if (memoryBuckets.size < MAX_MEMORY_BUCKETS) return
+  for (const [k, v] of memoryBuckets) {
+    if (v.resetAt <= now) memoryBuckets.delete(k)
+  }
+  while (memoryBuckets.size >= MAX_MEMORY_BUCKETS) {
+    const oldest = memoryBuckets.keys().next().value
+    if (oldest === undefined) break
+    memoryBuckets.delete(oldest)
+  }
+}
 
 function memoryHit(key: string, policy: RateLimitPolicy): RateLimitResult {
   const now = Date.now()
   const entry = memoryBuckets.get(key)
   if (!entry || entry.resetAt <= now) {
+    pruneMemoryBuckets(now)
     memoryBuckets.set(key, { count: 1, resetAt: now + policy.windowSeconds * 1000 })
     return { allowed: true, retryAfterSeconds: 0 }
   }

@@ -91,6 +91,7 @@ export interface AppState {
   sources: SourceRow[]
   profiles: ProfileBundle[]
   appName: string
+  turnstileSiteKey?: string
   masterKeyConfigured: boolean
   authenticated: boolean
   ip: string

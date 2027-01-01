@@ -230,19 +230,31 @@ function splitCred(ir: Record<string, unknown>): Record<string, unknown> {
   return cred
 }
 
+function syncSourceCounts(env: Env, sourceId: number, now: number): D1PreparedStatement {
+  return env.DB.prepare(
+    `UPDATE sources SET
+       node_count = (SELECT COUNT(*) FROM nodes WHERE source_id = ? AND status = 'active'),
+       stale_count = (SELECT COUNT(*) FROM nodes WHERE source_id = ? AND status = 'stale'),
+       updated_at = ?
+     WHERE id = ?`,
+  ).bind(sourceId, sourceId, now, sourceId)
+}
+
 /**
- * 刷新单个源的节点池：
+ * 刷新/合并单个源的节点池：
  * 1) 先按 node_key 命中；content_hash 相同不写
- * 2) 未命中但 (source_id, origin_name) 命中别名 → 继承 profile/group 绑定，标 updated
- * 3) 本次未出现的节点 → 标 stale（不物理删除）
- * 在单个 db.batch 中完成，并递增受影响 profile revision + 清缓存 key
+ * 2) 未命中但 (source_id, origin_name) 命中别名 → 先插新节点再迁 profile/group 绑定（满足外键顺序），标 updated
+ * 3) mode='replace'（远端全量刷新）时，本次未出现的未编辑节点标 stale；
+ *    mode='merge'（手工导入）时保留原有节点不标 stale
+ * 在单个 db.batch 中完成，并递增受影响 profile revision（revision 内嵌于缓存 key，旧缓存立即不可达）
  */
 export async function refreshSourceNodes(
   env: Env,
   ring: KeyRing,
   sourceId: number,
   parsed: ParsedNodeFromWasm[],
-  warningCount: number,
+  warnings: unknown[],
+  mode: 'replace' | 'merge' = 'replace',
 ): Promise<RefreshStats> {
   const now = Date.now()
   const existing = await env.DB.prepare(
@@ -261,6 +273,7 @@ export async function refreshSourceNodes(
 
   const statements: D1PreparedStatement[] = []
   const seenKeys = new Set<string>()
+  const replacedKeys = new Set<string>()
   let added = 0
   let updated = 0
   let restored = 0
@@ -306,14 +319,42 @@ export async function refreshSourceNodes(
       continue
     }
 
-    // 未命中主指纹：尝试按原始名继承
+    // 未命中主指纹：尝试按原始名继承（仅在原节点未被人工编辑且未在本次出现时迁移）
     const aliasKey = aliasMap.get(p.origin_name)
-    const inherited = aliasKey && aliasKey !== p.node_key ? byKey.get(aliasKey) : undefined
+    const candidate = aliasKey && aliasKey !== p.node_key ? byKey.get(aliasKey) : undefined
+    const inherited = candidate && candidate.edited !== 1 ? candidate : undefined
 
     const irEnc = await seal(ring, JSON.stringify(p.ir), irCtx(p.node_key))
     const credEnc = await seal(ring, JSON.stringify(splitCred(p.ir)), credCtx(p.node_key))
 
-    if (inherited) {
+    // 外键约束要求：必须先插入新节点行，再迁移 profile_nodes / proxy_group_nodes 绑定
+    statements.push(
+      env.DB.prepare(
+        `INSERT OR REPLACE INTO nodes
+          (node_key, source_id, protocol, server, port, credential_id, transport_identity, content_hash,
+           name, display_name, status, refresh_state, ir_enc, cred_enc, parse_warning, first_seen_at, last_seen_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'active', ?, ?, ?, NULL, ?, ?, ?)`,
+      ).bind(
+        p.node_key,
+        sourceId,
+        p.protocol,
+        p.server,
+        p.port,
+        p.credential_id,
+        p.transport_identity,
+        p.content_hash,
+        p.origin_name,
+        inherited ? 'updated' : 'stable',
+        irEnc,
+        credEnc,
+        now,
+        now,
+        now,
+      ),
+    )
+
+    if (inherited && aliasKey) {
+      replacedKeys.add(aliasKey)
       // 主指纹变动但原名一致：迁移 profile_nodes / proxy_group_nodes 绑定到新 key
       const profileRows = await env.DB.prepare(
         'SELECT profile_id, position, name_override, enabled, added_at FROM profile_nodes WHERE node_key = ?',
@@ -349,74 +390,50 @@ export async function refreshSourceNodes(
         )
       }
       statements.push(
-        env.DB.prepare('UPDATE nodes SET status = ?, updated_at = ? WHERE node_key = ?').bind(
-          'stale',
-          now,
-          aliasKey,
-        ),
+        env.DB.prepare(`UPDATE nodes SET status = 'stale', updated_at = ? WHERE node_key = ?`).bind(now, aliasKey),
       )
+      updated += 1
+    } else {
       added += 1
     }
 
     statements.push(
       env.DB.prepare(
-        `INSERT OR REPLACE INTO nodes
-          (node_key, source_id, protocol, server, port, credential_id, transport_identity, content_hash,
-           name, display_name, status, refresh_state, ir_enc, cred_enc, parse_warning, first_seen_at, last_seen_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'active', ?, ?, ?, NULL, ?, ?, ?)`,
-      ).bind(
-        p.node_key,
-        sourceId,
-        p.protocol,
-        p.server,
-        p.port,
-        p.credential_id,
-        p.transport_identity,
-        p.content_hash,
-        p.origin_name,
-        inherited ? 'updated' : 'stable',
-        irEnc,
-        credEnc,
-        now,
-        now,
-        now,
-      ),
-    )
-    statements.push(
-      env.DB.prepare(
         'INSERT OR REPLACE INTO source_node_aliases (source_id, origin_name, node_key, updated_at) VALUES (?, ?, ?, ?)',
       ).bind(sourceId, p.origin_name, p.node_key, now),
     )
-    if (!inherited) added += 1
   }
 
-  // 本次未出现的 active 节点 → stale
+  // 全量刷新模式：本次未出现的未编辑节点 → stale（合并导入模式保留原有节点）
   let staled = 0
-  for (const row of existing.results ?? []) {
-    if (seenKeys.has(row.node_key)) continue
-    if (row.status === 'stale') continue
-    // 人工编辑过的节点不被上游「消失」判定成 stale：用户可能就是为了保留它
-    if (row.edited === 1) continue
-    // 旧 key 已在继承时被标 stale 的不重复处理
-    statements.push(
-      env.DB.prepare(`UPDATE nodes SET status = 'stale', updated_at = ? WHERE node_key = ?`).bind(now, row.node_key),
-    )
-    staled += 1
-    const ids = await profilesReferencing(env, row.node_key)
-    ids.forEach((id) => affected.add(id))
+  if (mode === 'replace') {
+    for (const row of existing.results ?? []) {
+      if (seenKeys.has(row.node_key)) continue
+      if (replacedKeys.has(row.node_key)) continue
+      if (row.status === 'stale') continue
+      // 人工编辑过的节点不被上游「消失」判定成 stale：用户可能就是为了保留它
+      if (row.edited === 1) continue
+      statements.push(
+        env.DB.prepare(`UPDATE nodes SET status = 'stale', updated_at = ? WHERE node_key = ?`).bind(now, row.node_key),
+      )
+      staled += 1
+      const ids = await profilesReferencing(env, row.node_key)
+      ids.forEach((id) => affected.add(id))
+    }
   }
 
-  // 统计与源元数据
+  // 源元数据：用子查询回写精确的活跃/失效节点总数，告警始终以数组 JSON 存储
   statements.push(
     env.DB.prepare(
       `UPDATE sources SET last_refresh_at = ?, last_success_at = ?, last_error = NULL, last_warnings_json = ?,
-         node_count = ?, stale_count = ?, updated_at = ? WHERE id = ?`,
-    ).bind(now, now, JSON.stringify({ count: warningCount }), parsed.length, staled, now, sourceId),
+         node_count = (SELECT COUNT(*) FROM nodes WHERE source_id = ? AND status = 'active'),
+         stale_count = (SELECT COUNT(*) FROM nodes WHERE source_id = ? AND status = 'stale'),
+         updated_at = ? WHERE id = ?`,
+    ).bind(now, now, JSON.stringify(warnings), sourceId, sourceId, now, sourceId),
   )
 
   for (const pid of affected) {
     statements.push(bumpProfileRevision(env, pid, now))
-    statements.push(env.DB.prepare('DELETE FROM profile_cache_keys WHERE profile_id = ?').bind(pid))
   }
 
   if (statements.length > 0) {
@@ -427,7 +444,7 @@ export async function refreshSourceNodes(
     updated,
     staled,
     restored,
-    warnings: warningCount,
+    warnings: warnings.length,
     affectedProfileIds: [...affected],
   }
 }
@@ -668,9 +685,11 @@ export async function editNode(
     for (const r of profileRows.results ?? []) affected.add(r.profile_id)
   }
 
+  if (patch.status !== row.status) {
+    statements.push(syncSourceCounts(env, row.source_id, now))
+  }
   for (const pid of affected) {
     statements.push(bumpProfileRevision(env, pid, now))
-    statements.push(env.DB.prepare('DELETE FROM profile_cache_keys WHERE profile_id = ?').bind(pid))
   }
 
   await env.DB.batch(statements)
@@ -789,62 +808,81 @@ export interface CleanupResult extends ImpactPreview {
 }
 
 /**
- * 执行级联清理：单个 db.batch 事务内同步清理 profile_nodes / proxy_group_nodes，
- * 递增受影响 profile revision，并清空 profile_cache_keys。
+ * 执行级联清理：单个 db.batch 事务内同步清理 profile_nodes / proxy_group_nodes、
+ * 删除或停用节点/源、同步源计数，并递增受影响 profile revision。
  */
 export async function executeCleanup(env: Env, req: CleanupRequest): Promise<CleanupResult> {
   const preview = await previewImpact(env, req)
   const keys = await resolveTargetNodeKeys(env, req)
-  if (keys.length === 0) return { ...preview, affected_profile_ids: [] }
 
   const now = Date.now()
   const affectedProfileIds = [...new Set(preview.profiles.map((p) => p.id))]
   const statements: D1PreparedStatement[] = []
-  // 分块：D1 单条语句最多 100 个绑定变量
-  const parts = chunked(keys)
+  const affectedSourceIds = new Set<number>()
 
-  for (const part of parts) {
-    const ph = placeholders(part.length)
-    statements.push(env.DB.prepare(`DELETE FROM proxy_group_nodes WHERE node_key IN (${ph})`).bind(...part))
-    statements.push(env.DB.prepare(`DELETE FROM profile_nodes WHERE node_key IN (${ph})`).bind(...part))
-  }
-
-  switch (req.action) {
-    case 'delete':
-    case 'purge_stale':
-    case 'source_delete':
+  if (keys.length > 0) {
+    const parts = chunked(keys)
+    // 记录受影响源 ID，供删除/停用节点后回写精确的 node_count / stale_count
+    if (req.action !== 'source_delete') {
       for (const part of parts) {
-        const ph = placeholders(part.length)
-        statements.push(env.DB.prepare(`DELETE FROM nodes WHERE node_key IN (${ph})`).bind(...part))
-        statements.push(env.DB.prepare(`DELETE FROM source_node_aliases WHERE node_key IN (${ph})`).bind(...part))
-      }
-      break
-    case 'disable':
-    case 'source_disable':
-      for (const part of parts) {
-        const ph = placeholders(part.length)
-        statements.push(
-          env.DB.prepare(`UPDATE nodes SET status = 'disabled', updated_at = ? WHERE node_key IN (${ph})`).bind(
-            now,
-            ...part,
-          ),
+        const { results } = await env.DB.prepare(
+          `SELECT DISTINCT source_id FROM nodes WHERE node_key IN (${placeholders(part.length)})`,
         )
+          .bind(...part)
+          .all<{ source_id: number }>()
+        for (const r of results ?? []) affectedSourceIds.add(r.source_id)
       }
-      break
+    }
+
+    for (const part of parts) {
+      const ph = placeholders(part.length)
+      statements.push(env.DB.prepare(`DELETE FROM proxy_group_nodes WHERE node_key IN (${ph})`).bind(...part))
+      statements.push(env.DB.prepare(`DELETE FROM profile_nodes WHERE node_key IN (${ph})`).bind(...part))
+    }
+
+    switch (req.action) {
+      case 'delete':
+      case 'purge_stale':
+      case 'source_delete':
+        for (const part of parts) {
+          const ph = placeholders(part.length)
+          statements.push(env.DB.prepare(`DELETE FROM nodes WHERE node_key IN (${ph})`).bind(...part))
+          statements.push(env.DB.prepare(`DELETE FROM source_node_aliases WHERE node_key IN (${ph})`).bind(...part))
+        }
+        break
+      case 'disable':
+      case 'source_disable':
+        for (const part of parts) {
+          const ph = placeholders(part.length)
+          statements.push(
+            env.DB.prepare(`UPDATE nodes SET status = 'disabled', updated_at = ? WHERE node_key IN (${ph})`).bind(
+              now,
+              ...part,
+            ),
+          )
+        }
+        break
+    }
   }
 
+  // 即使源下有 0 个节点，也必须执行删除/停用源
   if (req.action === 'source_delete' && req.source_id !== undefined) {
     statements.push(env.DB.prepare('DELETE FROM sources WHERE id = ?').bind(req.source_id))
+    affectedSourceIds.delete(req.source_id)
   }
   if (req.action === 'source_disable' && req.source_id !== undefined) {
     statements.push(env.DB.prepare('UPDATE sources SET enabled = 0, updated_at = ? WHERE id = ?').bind(now, req.source_id))
+    affectedSourceIds.add(req.source_id)
   }
 
+  for (const sid of affectedSourceIds) {
+    statements.push(syncSourceCounts(env, sid, now))
+  }
   for (const pid of affectedProfileIds) {
     statements.push(bumpProfileRevision(env, pid, now))
-    statements.push(env.DB.prepare('DELETE FROM profile_cache_keys WHERE profile_id = ?').bind(pid))
   }
 
+  if (statements.length === 0) return { ...preview, affected_profile_ids: [] }
   await env.DB.batch(statements)
   return { ...preview, affected_profile_ids: affectedProfileIds }
 }
@@ -1019,33 +1057,22 @@ export async function updateProfile(env: Env, ring: KeyRing, id: number, input: 
   // 订阅设置（命名模板 / userinfo / 目标客户端）都会改变输出正文，
   // 必须递增 revision 让预生成产物与 Cache API 立即失效
   sets.push('revision = revision + 1')
-  const statements: D1PreparedStatement[] = [
-    env.DB.prepare(`UPDATE profiles SET ${sets.join(', ')} WHERE id = ?`).bind(...binds),
-    env.DB.prepare('DELETE FROM profile_cache_keys WHERE profile_id = ?').bind(id),
-  ]
-  await env.DB.batch(statements)
+  await env.DB.prepare(`UPDATE profiles SET ${sets.join(', ')} WHERE id = ?`).bind(...binds).run()
 }
 
 export async function deleteProfile(env: Env, id: number): Promise<void> {
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM profiles WHERE id = ?').bind(id),
-    env.DB.prepare('DELETE FROM profile_cache_keys WHERE profile_id = ?').bind(id),
-  ])
+  await env.DB.prepare('DELETE FROM profiles WHERE id = ?').bind(id).run()
 }
 
 export async function resetProfileToken(env: Env, ring: KeyRing, id: number): Promise<string> {
   const token = randomToken(24)
   const hash = await sha256Hex(token)
   const enc = await seal(ring, token, tokenCtx(id))
-  await env.DB.batch([
-    env.DB.prepare('UPDATE profiles SET token_hash = ?, token_enc = ?, revision = revision + 1, updated_at = ? WHERE id = ?').bind(
-      hash,
-      enc,
-      Date.now(),
-      id,
-    ),
-    env.DB.prepare('DELETE FROM profile_cache_keys WHERE profile_id = ?').bind(id),
-  ])
+  await env.DB.prepare(
+    'UPDATE profiles SET token_hash = ?, token_enc = ?, revision = revision + 1, updated_at = ? WHERE id = ?',
+  )
+    .bind(hash, enc, Date.now(), id)
+    .run()
   return token
 }
 
@@ -1085,7 +1112,6 @@ export async function setProfileNodes(
     )
   }
   statements.push(bumpProfileRevision(env, profileId, now))
-  statements.push(env.DB.prepare('DELETE FROM profile_cache_keys WHERE profile_id = ?').bind(profileId))
   await env.DB.batch(statements)
 }
 
@@ -1202,7 +1228,6 @@ async function replaceGroupBindings(
     )
   }
   statements.push(bumpProfileRevision(env, profileId, now))
-  statements.push(env.DB.prepare('DELETE FROM profile_cache_keys WHERE profile_id = ?').bind(profileId))
   await env.DB.batch(statements)
 }
 
@@ -1211,18 +1236,7 @@ export async function deleteGroup(env: Env, id: number, profileId: number): Prom
     env.DB.prepare('DELETE FROM proxy_groups WHERE id = ?').bind(id),
     env.DB.prepare('DELETE FROM proxy_group_refs WHERE target_group_id = ?').bind(id),
     bumpProfileRevision(env, profileId, Date.now()),
-    env.DB.prepare('DELETE FROM profile_cache_keys WHERE profile_id = ?').bind(profileId),
   ])
-}
-
-// ---------------------------------------------------------------------------
-// cache keys
-// ---------------------------------------------------------------------------
-
-export async function recordProfileCacheKey(env: Env, profileId: number, cacheKey: string): Promise<void> {
-  await env.DB.prepare('INSERT OR IGNORE INTO profile_cache_keys (cache_key, profile_id, created_at) VALUES (?, ?, ?)')
-    .bind(cacheKey, profileId, Date.now())
-    .run()
 }
 
 // ---------------------------------------------------------------------------

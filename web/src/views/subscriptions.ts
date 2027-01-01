@@ -63,7 +63,7 @@ export function renderSubscriptions(
     ) as HTMLSelectElement
     targetSelect.value = profile?.default_target ?? 'mihomo'
 
-    const nameTemplateInput = textInput(profile?.name_template ?? '', '{name} · {source}')
+    const nameTemplateInput = textInput(profile?.name_template ?? '', '{name} · {sourceName}')
 
     const encryptSegment = segmented(
       [
@@ -141,7 +141,7 @@ export function renderSubscriptions(
         field({ label: '订阅名称' }, nameInput),
         field({ label: '默认目标客户端', hint: '未识别出 UA 且未指定 target 时使用' }, targetSelect),
         field({ label: '模板模式' }, modeSegment),
-        field({ label: '命名模板', hint: '可选；留空用节点原名。支持 {name} {source} {index}' }, nameTemplateInput),
+        field({ label: '命名模板', hint: '可选；留空用节点原名。支持 {name} {sourceName} {protocol} {flag} {region} {index}' }, nameTemplateInput),
         field({ label: '流量信息策略' }, userinfoSelect),
         field({ label: '加密方式' }, encryptSegment),
         recipientField,

@@ -48,13 +48,8 @@ pub fn detect_format(content: &str) -> Format {
         && let Ok(text) = String::from_utf8(decoded)
     {
         let t = text.trim();
-        if !t.is_empty() {
-            if has_uri_scheme(t) {
-                return Format::Base64;
-            }
-            if looks_like_yaml(t) {
-                return Format::ClashYaml;
-            }
+        if !t.is_empty() && (has_uri_scheme(t) || looks_like_yaml(t)) {
+            return Format::Base64;
         }
     }
     Format::Unknown

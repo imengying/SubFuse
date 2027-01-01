@@ -156,7 +156,15 @@ export function renderPreview(
             const blob = new Blob([view.result?.content ?? ''], { type: view.result?.content_type ?? 'text/plain' })
             const link = document.createElement('a')
             link.href = URL.createObjectURL(blob)
-            link.download = `${profile?.name ?? 'config'}.${view.target === 'singbox' ? 'json' : 'yaml'}`
+            const ext =
+              view.target === 'singbox'
+                ? 'json'
+                : view.target === 'surge' || view.target === 'loon'
+                  ? 'conf'
+                  : view.target === 'uri'
+                    ? 'txt'
+                    : 'yaml'
+            link.download = `${profile?.name ?? 'config'}.${ext}`
             link.click()
             URL.revokeObjectURL(link.href)
           },

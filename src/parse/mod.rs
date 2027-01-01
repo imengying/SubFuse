@@ -238,6 +238,16 @@ mod tests {
     }
 
     #[test]
+    fn parses_base64_clash_yaml_subscription() {
+        let yaml = "proxies:\n  - {name: B64Yaml, type: trojan, server: example.com, port: 443, password: pw}\n";
+        let b64 = crate::util::b64_encode_std(yaml.as_bytes());
+        let r = parse_source(&input(&b64, None));
+        assert_eq!(r.format, "base64+clash");
+        assert_eq!(r.nodes.len(), 1);
+        assert_eq!(r.nodes[0].origin_name, "B64Yaml");
+    }
+
+    #[test]
     fn dedupes_same_node_in_one_source() {
         let text = "vless://uuid-1@example.com:443?security=tls#A\nvless://uuid-1@example.com:443?security=tls#A-dup\n";
         let r = parse_source(&input(text, Some("uri")));
