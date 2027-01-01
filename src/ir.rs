@@ -191,6 +191,21 @@ pub struct NodeIR {
     pub tls: Tls,
 }
 
+impl NodeIR {
+    /// 导入和编辑对同一协议使用相同的必填字段。
+    pub fn missing_required_field(&self) -> Option<&'static str> {
+        match self.protocol.as_str() {
+            "vless" | "vmess" | "tuic" if self.uuid.is_empty() => Some("UUID"),
+            "ss" if self.cipher.is_empty() => Some("加密方式"),
+            "ss" | "trojan" | "hysteria2" | "anytls" | "tuic" if self.password.is_empty() => Some("密码"),
+            "wireguard" if self.private_key.is_empty() => Some("私钥"),
+            "wireguard" if self.public_key.is_empty() => Some("公钥"),
+            "wireguard" if self.local_address_v4.is_empty() && self.local_address_v6.is_empty() => Some("本地地址"),
+            _ => None,
+        }
+    }
+}
+
 pub const KNOWN_PROTOCOLS: &[&str] = &[
     "vless",
     "vmess",

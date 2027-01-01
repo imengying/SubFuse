@@ -61,13 +61,27 @@ export function bootApp(root: HTMLElement): void {
     selected: new Set(),
     visible: 100,
   }
-  const previewView: PreviewState = { profileId: null, target: 'mihomo', result: null, error: null, loading: false }
+  const previewView: PreviewState = { profileId: null, target: 'mihomo' }
   // 节点分组页的可折叠区展开状态与订阅筛选：留在 App 层，reload 后不收起
-  const nodeGroupsView: NodeGroupsViewState = { profileId: 'all', expandedGroups: new Set<number>() }
+  const nodeGroupsView: NodeGroupsViewState = { profileId: 'all', expandedGroups: new Set<number>(), pending: new Set() }
+
+  let stateRequest = 0
+  let nodesRequest = 0
+  function clearSession() {
+    stateRequest++
+    nodesRequest++
+    state = null
+    nodes = nodesView.nodes = []
+    nodesView.selected.clear()
+    nodesView.search = nodesView.status = ''
+    nodesView.sourceId = nodeGroupsView.profileId = 'all'
+    nodeGroupsView.expandedGroups.clear()
+    previewView.profileId = null
+  }
 
   const api: ApiClient = createApiClient({
     onUnauthorized: () => {
-      state = null
+      clearSession()
       void api
         .get<{ authenticated: boolean; turnstileSiteKey?: string }>('/api/auth/session')
         .then((session) => {
@@ -79,7 +93,10 @@ export function bootApp(root: HTMLElement): void {
   })
 
   async function loadState(): Promise<void> {
-    state = await api.get<AppState>('/api/state')
+    const request = ++stateRequest
+    const latest = await api.get<AppState>('/api/state')
+    if (request !== stateRequest) return
+    state = latest
     appName = state.appName || 'SubFuse'
     document.title = appName
     if (state.turnstileSiteKey !== undefined) {
@@ -89,9 +106,14 @@ export function bootApp(root: HTMLElement): void {
 
   async function loadNodes(): Promise<void> {
     if (!state) return
+    const request = ++nodesRequest
     const res = await api.get<{ nodes: NodeItem[] }>('/api/nodes')
+    if (!state || request !== nodesRequest) return
     nodes = res.nodes
     nodesView.nodes = nodes
+    const current = new Set(nodes.map((n) => n.node_key))
+    for (const key of nodesView.selected) if (!current.has(key)) nodesView.selected.delete(key)
+    if (!state.sources.some((source) => source.id === nodesView.sourceId)) nodesView.sourceId = 'all'
     if (nodesView.visible > nodes.length + 100) nodesView.visible = 100
   }
 
@@ -117,20 +139,17 @@ export function bootApp(root: HTMLElement): void {
     }
   }
 
-  function navigate(next: PageId): void {
+  function navigate(next: PageId, create = false): void {
     if (page === next) return
     page = next
     window.location.hash = `#/${next}`
     window.scrollTo({ top: 0, behavior: 'auto' })
-    render({ animate: true })
+    render({ animate: true, create })
   }
 
   function openPreview(profile: ProfileBundle): void {
     previewView.profileId = profile.id
     previewView.target = 'mihomo'
-    previewView.result = null
-    previewView.error = null
-    previewView.loading = false
     navigate('preview')
   }
 
@@ -199,7 +218,7 @@ export function bootApp(root: HTMLElement): void {
         } catch {
           // 即使登出请求失败，也把本地状态清掉
         }
-        state = null
+        clearSession()
         render({ animate: false })
       },
     })
@@ -270,22 +289,22 @@ export function bootApp(root: HTMLElement): void {
     }
   }
 
-  function buildPage(): HTMLElement {
+  function buildPage(create = false): HTMLElement {
     if (!state) return el('div')
     switch (page) {
       case 'dashboard':
-        return renderDashboard(api, { state, nodes }, reload, (next) => navigate(next as PageId))
+        return renderDashboard(api, { state, nodes }, reload, (next, start) => navigate(next as PageId, start))
       case 'sources':
-        return renderSources(api, state, reload)
+        return renderSources(api, state, reload, create)
       case 'nodes':
         nodesView.nodes = nodes
-        return renderNodes(api, state, nodesView, reload)
+        return renderNodes(api, state, nodesView, reload, create)
       case 'node-groups':
         return renderNodeGroups(api, state, nodes, nodeGroupsView, reload, syncStateSilent, (next) =>
           navigate(next as PageId),
         )
       case 'subscriptions':
-        return renderSubscriptions(api, state, reload, openPreview, openNodeGroups)
+        return renderSubscriptions(api, state, reload, openPreview, openNodeGroups, create)
       case 'preview':
         return renderPreview(api, state, previewView, (next) => navigate(next as PageId))
       case 'settings':
@@ -293,7 +312,7 @@ export function bootApp(root: HTMLElement): void {
     }
   }
 
-  function render(opts: { animate?: boolean } = {}): void {
+  function render(opts: { animate?: boolean; create?: boolean } = {}): void {
     if (!state) {
       shell = null
       renderedPage = null
@@ -315,7 +334,16 @@ export function bootApp(root: HTMLElement): void {
     }
     syncShell()
     const shouldAnimate = opts.animate ?? (isFreshShell || renderedPage !== page)
-    const content = buildPage()
+    if (nodeGroupsView.pending.size) {
+      const target = page
+      const waiting = el('div', { class: 'muted text-sm', text: '正在保存分组…', attrs: { role: 'status' } })
+      shell.main.replaceChildren(waiting)
+      void Promise.allSettled(nodeGroupsView.pending).then(() => {
+        if (waiting.isConnected && target === page) render(opts)
+      })
+      return
+    }
+    const content = buildPage(opts.create)
     if (shouldAnimate) content.classList.add('animate-page-in')
     shell.main.replaceChildren(content)
     renderedPage = page

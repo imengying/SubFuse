@@ -1,12 +1,12 @@
 /**
  * Worker 集成测试：真实 D1 + 真实打包产物（含 WASM）+ 拦截出站。
- * 运行前需要 `bun run build:worker`。
+ * 使用 `bun run test:worker` 重建并运行。
  *
  * 覆盖：
  *   1. 登录 / 会话 / 越权拦截
  *   2. 源 + 节点导入 + Profile + 绑定
- *   3. /sub/:token：UA 识别、target/mode 覆盖、响应头、ETag/304、缓存命中
- *   4. access_key 401、未知 token 404、停用 403、encrypt_only 403 与 age 输出
+ *   3. /:token：UA 识别、target/format 覆盖、响应头、ETag/304、缓存命中
+ *   4. 未知 token 404、停用 403
  *   5. /import/:token 浏览器落地页与深链 302
  *   6. 级联清理预览 / 执行（空组兜底 + 修订号递增）
  */

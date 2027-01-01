@@ -17,46 +17,11 @@ import { formatDateTime, formatRelative } from '../ui/format'
 import { summarizeUsage } from '../ui/usage'
 import { usageLine } from '../ui/usage-dom'
 import { apiErrorMessage, type ApiClient } from '../api'
+import { openNodeImport } from './node-import'
 import { toast } from '../ui/toast'
 import type { AppState, SourceRow } from '../types'
 
-export function renderSources(api: ApiClient, state: AppState, reload: () => Promise<void>): HTMLElement {
-  const openManualImport = (source: SourceRow) => {
-    const contentInput = textareaInput('', '粘贴分享链接（vless/vmess/trojan/ss/hy2…）、Base64 订阅或 Clash YAML…')
-    const errorHost = el('div')
-    openDialog({
-      title: `导入节点到「${source.name}」`,
-      description: '支持分享链接、Base64 与 Clash YAML（增量合并）。',
-      content: el('div', { class: 'stack' }, field({ label: '节点内容' }, contentInput), errorHost),
-      actions: [
-        { label: '取消', onClick: () => undefined },
-        {
-          label: '导入',
-          variant: 'primary',
-          onClick: async () => {
-            errorHost.replaceChildren()
-            if (!contentInput.value.trim()) {
-              errorHost.append(note('内容不能为空', 'danger', { alert: true }))
-              throw new Error('validation')
-            }
-            try {
-              const res = await api.post<{ stats: { added: number; updated: number } }>('/api/nodes/import', {
-                source_id: source.id,
-                content: contentInput.value,
-              })
-              toast(`导入完成：新增 ${res.stats.added} · 更新 ${res.stats.updated}`, 'success')
-              await reload()
-            } catch (err) {
-              const message = apiErrorMessage(err)
-              errorHost.append(note(message, 'danger', { alert: true }))
-              throw new Error(message)
-            }
-          },
-        },
-      ],
-    })
-  }
-
+export function renderSources(api: ApiClient, state: AppState, reload: () => Promise<void>, create = false): HTMLElement {
   const openEditor = (source: SourceRow | null) => {
     let kind: 'remote' | 'manual' = source?.kind ?? 'remote'
     let enabled = source ? source.enabled === 1 : true
@@ -131,7 +96,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
 
     openDialog({
       title: source ? '编辑源' : '添加源',
-            content: body,
+      content: body,
       actions: [
         { label: '取消', onClick: () => undefined },
         {
@@ -142,12 +107,16 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
             const name = nameInput.value.trim()
             if (!name) {
               errorHost.append(note('名称不能为空', 'danger', { alert: true }))
-              throw new Error('validation')
+              return false
+            }
+            if (kind === 'remote' && (!intervalInput.value || !intervalInput.checkValidity())) {
+              errorHost.append(note('刷新间隔必须为 1–10080 的整数分钟', 'danger', { alert: true }))
+              return false
             }
             const nextUrl = urlInput.value.trim()
             if (!source && kind === 'remote' && !nextUrl) {
               errorHost.append(note('远端源必须填写上游地址', 'danger', { alert: true }))
-              throw new Error('validation')
+              return false
             }
             try {
               const payload = {
@@ -155,22 +124,23 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
                 kind,
                 url: kind === 'remote' && nextUrl ? nextUrl : undefined,
                 enabled,
-                fetch_interval_minutes: Number(intervalInput.value) || 720,
-                user_agent: uaInput.value.trim() || null,
+                fetch_interval_minutes: kind === 'remote' ? Number(intervalInput.value) : undefined,
+                user_agent: kind === 'remote' ? uaInput.value.trim() || null : undefined,
               }
               if (source) {
                 await api.put(`/api/sources/${source.id}`, payload)
                 toast('源已保存', 'success')
               } else {
-                const created = await api.post<{ ok: boolean; id: number }>('/api/sources', payload)
                 const initialContent = manualContentInput.value.trim()
-                if (kind === 'manual' && initialContent && created.id) {
+                if (kind === 'manual' && initialContent) {
                   const imp = await api.post<{ stats: { added: number; updated: number } }>('/api/nodes/import', {
-                    source_id: created.id,
+                    source_name: name,
+                    enabled,
                     content: initialContent,
                   })
                   toast(`源已创建，已导入 ${imp.stats.added} 个节点`, 'success')
                 } else {
+                  await api.post('/api/sources', payload)
                   toast('源已创建', 'success')
                 }
               }
@@ -178,13 +148,15 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
             } catch (err) {
               const message = apiErrorMessage(err)
               errorHost.append(note(message, 'danger', { alert: true }))
-              throw new Error(message)
+              return false
             }
           },
         },
       ],
     })
   }
+
+  if (create) openEditor(null)
 
   const rows = state.sources.map((source) => {
     const primaryAction =
@@ -194,15 +166,18 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
             iconPath: ICONS.refresh,
             size: 'sm',
             pendingLabel: '刷新中…',
+            disabled: !source.enabled,
             onClick: async () => {
               try {
-                const res = await api.post<{ stats: { added: number; updated: number; staled: number } }>(
+                const res = await api.post<{ stats: { added: number; updated: number; staled: number; warnings: number } }>(
                   `/api/sources/${source.id}/refresh`,
                 )
-                toast(`新增 ${res.stats.added} · 更新 ${res.stats.updated} · 失效 ${res.stats.staled}`, 'success')
+                const warning = res.stats.warnings ? ` · ${res.stats.warnings} 条解析提示` : ''
+                toast(`新增 ${res.stats.added} · 更新 ${res.stats.updated} · 失效 ${res.stats.staled}${warning}`, warning ? 'warning' : 'success')
                 await reload()
               } catch (err) {
                 toast(apiErrorMessage(err), 'danger')
+                await reload()
               }
             },
           })
@@ -210,7 +185,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
             label: '导入节点',
             iconPath: ICONS.upload,
             size: 'sm',
-            onClick: () => openManualImport(source),
+            onClick: () => openNodeImport(api, state.sources, reload, source),
           })
 
     const editBtn = el(

@@ -129,6 +129,12 @@ async function serveProfile(
     }
   }
   if (!built.ok) return notFound()
+  if (built.nodeCount === 0 || !built.content.trim()) {
+    return new Response('当前客户端没有兼容的节点，请更换目标格式或检查分组', {
+      status: 422,
+      headers: { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' },
+    })
+  }
 
   const headers = buildSubscriptionHeaders({
     contentType: built.contentType,

@@ -23,6 +23,13 @@ bun run dev
 
 打开 http://localhost:8787 ，用 `.dev.vars` 里的账号登录。
 
+## 使用说明
+
+1. 添加远端订阅源刷新，或在「节点池」直接手工导入节点。
+2. 创建订阅后在「节点分组」中为订阅新建分组、勾选并排序节点（不同分组可独立设置覆盖名）。
+3. 在「配置预览」检查各客户端输出，随后直接复制或扫码分享通用订阅直链。
+4. 停用源或节点会暂停输出但保留分组绑定；定时任务每 15 分钟检查到期的启用远端源。
+
 ## 常用命令
 
 | 命令 | 作用 |
@@ -30,7 +37,7 @@ bun run dev
 | `bun run dev` | 构建 + 本地 `wrangler dev` |
 | `bun run build` | 构建 WASM、前端、Worker 产物 |
 | `bun run deploy` | 一键部署（建库 → 迁移 → 构建 → 发布） |
-| `bun run test` | Rust 测试 + 类型检查 + Worker 集成测试 + 配置自检 |
+| `bun run test` | Rust 测试 + 构建 + Worker 集成测试 + 前后端类型检查 + 配置自检 |
 | `bun run typecheck` | Worker 与前端双 tsconfig 类型检查 |
 | `bun run lint` | `cargo clippy --target wasm32-unknown-unknown -D warnings` |
 | `bun run check:config` | 配置自检 |

@@ -37,32 +37,36 @@ export interface TurnstileSettings {
   hasSecret: boolean
 }
 
-/** 读当前配置（设置页用；不返回私钥明文） */
-export async function readTurnstileSettings(env: Env): Promise<TurnstileSettings> {
+async function readConfig(env: Env) {
   const ring = parseMasterKeys(env.MASTER_KEY)
   const [enabled, siteKey, secret] = await Promise.all([
     getSetting(env, SETTING_TURNSTILE_ENABLED),
     getSetting(env, SETTING_TURNSTILE_SITE_KEY),
     ring.keys.length > 0 ? getSecretSetting(env, ring, SETTING_TURNSTILE_SECRET_KEY) : Promise.resolve(null),
   ])
-  return { enabled: enabled === '1', siteKey: siteKey ?? '', hasSecret: Boolean(secret) }
+  return { enabled: enabled === '1', siteKey: siteKey ?? '', secret }
 }
 
-/** 判定当前的人机验证状态 */
+/** 读当前配置（设置页用，不返回私钥明文） */
+export async function readTurnstileSettings(env: Env): Promise<TurnstileSettings> {
+  const { enabled, siteKey, secret } = await readConfig(env)
+  return { enabled, siteKey, hasSecret: Boolean(secret) }
+}
+
+export function validateTurnstile(settings: TurnstileSettings): string | null {
+  if (!settings.enabled) return null
+  if (!settings.siteKey) return '启用人机验证需要填写站点公钥'
+  if (!settings.hasSecret) return '启用人机验证需要填写私钥'
+  return null
+}
+
+/** 运行时若数据库配置不完整，继续拒绝登录。 */
 export async function turnstileGate(env: Env): Promise<TurnstileGate> {
-  const settings = await readTurnstileSettings(env)
-  if (!settings.enabled) {
-    // 没启用人机验证却填了 key：不是错误（可能刚填完还没勾启用），按未启用处理
-    return { state: 'disabled' }
-  }
-  const ring = parseMasterKeys(env.MASTER_KEY)
-  const secret = ring.keys.length > 0 ? await getSecretSetting(env, ring, SETTING_TURNSTILE_SECRET_KEY) : null
-  if (!settings.siteKey && !secret) {
-    return { state: 'broken', message: '已启用人机验证，但站点公钥与私钥都没填' }
-  }
-  if (!settings.siteKey) return { state: 'broken', message: '已启用人机验证，但缺少站点公钥' }
-  if (!secret) return { state: 'broken', message: '已启用人机验证，但缺少私钥' }
-  return { state: 'required', siteKey: settings.siteKey, secretKey: secret }
+  const { enabled, siteKey, secret } = await readConfig(env)
+  if (!enabled) return { state: 'disabled' }
+  const message = validateTurnstile({ enabled, siteKey, hasSecret: Boolean(secret) })
+  if (message || !secret) return { state: 'broken', message: message ?? '缺少私钥' }
+  return { state: 'required', siteKey, secretKey: secret }
 }
 
 /** 给前端的站点公钥；未启用（或配置不完整）时返回空字符串 */

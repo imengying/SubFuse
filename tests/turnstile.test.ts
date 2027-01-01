@@ -200,25 +200,29 @@ describe('设置接口', () => {
 })
 
 describe('人机验证：已启用', () => {
-  test('勾了启用但 key 不全 → 503 CONFIGURATION_ERROR（不静默跳过）', async () => {
+  test('拒绝启用不完整的配置，原设置保持不变', async () => {
     const h = (harness = await boot())
-    const saved = await setTurnstile(h, { enabled: true, site_key: SITE_KEY })
-    const savedBody = (await saved.json()) as { turnstile_state: string; turnstile_warning: string | null }
-    expect(savedBody.turnstile_state).toBe('broken')
-    expect(savedBody.turnstile_warning).toContain('缺少私钥')
-
-    const res = await login(h, { username: CREDS.ADMIN_USERNAME, password: CREDS.ADMIN_PASSWORD })
-    expect(res.status).toBe(503)
-    const body = (await res.json()) as { error: { code: string } }
-    expect(body.error.code).toBe('CONFIGURATION_ERROR')
+    for (const partial of [{ site_key: SITE_KEY }, { secret_key: SECRET_KEY }]) {
+      const saved = await setTurnstile(h, { enabled: true, ...partial })
+      expect(saved.status).toBe(400)
+      expect(await sessionSiteKey(h)).toBe('')
+    }
+    const settings = await (await api(h, '/api/settings')).json() as { turnstile_state: string }
+    expect(settings.turnstile_state).toBe('disabled')
+    await setTurnstile(h, { enabled: true, site_key: SITE_KEY, secret_key: SECRET_KEY })
+    expect((await setTurnstile(h, { clear_secret: true })).status).toBe(400)
+    expect(await sessionSiteKey(h)).toBe(SITE_KEY)
   })
 
-  test('只填私钥没填公钥 → 也报 broken，且 session 不返回 site key', async () => {
+  test('库中启用的配置不完整时设置页持续告警且登录返回 503', async () => {
     const h = (harness = await boot())
-    const saved = await setTurnstile(h, { enabled: true, secret_key: SECRET_KEY })
-    const savedBody = (await saved.json()) as { turnstile_state: string }
-    expect(savedBody.turnstile_state).toBe('broken')
-    expect(await sessionSiteKey(h)).toBe('')
+    const db = await h.mf.getD1Database('DB')
+    await db.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('turnstile.enabled', '1', 1)").run()
+    const settings = await (await api(h, '/api/settings')).json() as { turnstile_state: string }
+    expect(settings.turnstile_state).toBe('broken')
+    const res = await login(h, { username: CREDS.ADMIN_USERNAME, password: CREDS.ADMIN_PASSWORD })
+    expect(res.status).toBe(503)
+    expect((await res.json() as { error: { code: string } }).error.code).toBe('CONFIGURATION_ERROR')
   })
 
   test('配齐后：缺令牌 → 403 TURNSTILE_FAILED（不打上游）', async () => {

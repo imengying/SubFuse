@@ -1,6 +1,7 @@
 /**
  * WASM 内核胶水层（`--target web` + 静态 `.wasm` 导入 + 顶层 `initSync({ module })`）。
  */
+import type { ParsedNodeFromWasm } from '../db'
 import wasmModule from './pkg/subfuse_bg.wasm'
 import { initSync, parse_sources, plan_profile, render_profile, edit_node } from './pkg/subfuse.js'
 
@@ -22,7 +23,7 @@ export interface ParseSourcesResponse {
   error?: WasmError
   results: {
     source_id: number
-    nodes: unknown[]
+    nodes: ParsedNodeFromWasm[]
     warnings: { code: string; message: string; line?: number }[]
     stats: { total: number; parsed: number; failed: number }
     format: string

@@ -179,7 +179,7 @@ export function segmented<T extends string>(
 export interface DialogAction {
   label: string
   variant?: ButtonOptions['variant']
-  onClick: () => void | Promise<void>
+  onClick: () => void | boolean | Promise<void | boolean>
   closeOnClick?: boolean
 }
 
@@ -189,16 +189,21 @@ export interface DialogOptions {
   content?: Node
   actions?: DialogAction[]
   dialogClass?: string
+  onClose?: () => void
 }
 
 export function openDialog(options: DialogOptions): { close: () => void; dialog: HTMLElement } {
+  const opener = document.activeElement
   const overlay = el('div', { class: 'dialog-overlay' })
   const dialog = el('div', {
     class: options.dialogClass ? `dialog ${options.dialogClass}` : 'dialog',
     attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': options.title },
   })
   const close = () => {
+    if (!overlay.isConnected) return
     overlay.remove()
+    options.onClose?.()
+    if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
     document.removeEventListener('keydown', onKey)
   }
   const closeBtn = el(
@@ -222,6 +227,17 @@ export function openDialog(options: DialogOptions): { close: () => void; dialog:
 
   const onKey = (event: KeyboardEvent) => {
     if (event.key === 'Escape') close()
+    if (event.key !== 'Tab') return
+    const fields = [...dialog.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], summary, [tabindex]')]
+      .filter((node) => node.tabIndex >= 0 && !node.matches(':disabled') && node.getClientRects().length)
+    const first = fields[0]
+    const last = fields.at(-1)
+    if (!first || !last) return
+    if (document.activeElement === (event.shiftKey ? first : last)) {
+      event.preventDefault()
+      const target = event.shiftKey ? last : first
+      target.focus()
+    }
   }
   document.addEventListener('keydown', onKey)
   overlay.addEventListener('click', (event) => {
@@ -236,8 +252,8 @@ export function openDialog(options: DialogOptions): { close: () => void; dialog:
         label: action.label,
         variant: action.variant ?? 'outline',
         onClick: async () => {
-          await action.onClick()
-          if (action.closeOnClick !== false) close()
+          const accepted = await action.onClick()
+          if (accepted !== false && action.closeOnClick !== false) close()
         },
       })
       row.append(btn)
@@ -247,7 +263,10 @@ export function openDialog(options: DialogOptions): { close: () => void; dialog:
 
   overlay.append(dialog)
   document.body.append(overlay)
-  dialog.querySelector<HTMLButtonElement>('.btn')?.focus()
+  const firstField = [...dialog.querySelectorAll<HTMLElement>('input:not([type=checkbox]), textarea, select')]
+    .find((node) => !node.matches(':disabled') && node.getClientRects().length)
+  const initial = firstField ?? dialog.querySelector<HTMLElement>('.btn') ?? closeBtn
+  initial.focus()
   return { close, dialog }
 }
 
@@ -258,38 +277,19 @@ export function confirmDialog(options: {
   danger?: boolean
 }): Promise<boolean> {
   return new Promise((resolve) => {
-    let settled = false
-    const settle = (value: boolean) => {
-      if (settled) return
-      settled = true
-      resolve(value)
-    }
-    const { close } = openDialog({
+    openDialog({
       title: options.title,
       description: options.description,
+      onClose: () => resolve(false),
       actions: [
-        {
-          label: '取消',
-          onClick: () => settle(false),
-        },
+        { label: '取消', onClick: () => resolve(false) },
         {
           label: options.confirmLabel ?? '确定',
           variant: options.danger ? 'danger' : 'primary',
-          onClick: () => {
-            settle(true)
-            close()
-          },
+          onClick: () => resolve(true),
         },
       ],
     })
-    // 点遮罩/Esc 关闭时按取消处理
-    const observer = new MutationObserver(() => {
-      if (!document.querySelector('.dialog-overlay')) {
-        settle(false)
-        observer.disconnect()
-      }
-    })
-    observer.observe(document.body, { childList: true })
   })
 }
 

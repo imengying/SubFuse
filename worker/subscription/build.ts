@@ -56,7 +56,7 @@ export async function loadNodesByKeys(
   const rows: { node_key: string; source_id: number; ir_enc: string; display_name: string | null }[] = []
   for (const part of chunked(keys)) {
     const { results } = await env.DB.prepare(
-      `SELECT node_key, source_id, ir_enc, display_name FROM nodes WHERE node_key IN (${placeholders(part.length)}) AND status = 'active'`,
+      `SELECT node_key, source_id, ir_enc, display_name FROM nodes WHERE source_id IN (SELECT id FROM sources WHERE enabled = 1) AND node_key IN (${placeholders(part.length)}) AND status = 'active'`,
     )
       .bind(...part)
       .all<{ node_key: string; source_id: number; ir_enc: string; display_name: string | null }>()
@@ -106,65 +106,39 @@ export async function prepareProfilePlan(
   const nodeGroups = await listNodeGroups(env, profileId)
   if (nodeGroups.length === 0) return null
 
-  // 按分组顺序 → 组内节点顺序去重收集已启用的节点绑定
-  const orderedKeys: string[] = []
-  const selectionByKey = new Map<string, { node_key: string; position: number; name_override: string | null }>()
-  for (const g of nodeGroups) {
-    for (const member of g.nodes) {
-      if (member.enabled === 0) continue
-      const existing = selectionByKey.get(member.node_key)
-      if (!existing) {
-        selectionByKey.set(member.node_key, {
-          node_key: member.node_key,
-          position: orderedKeys.length,
-          name_override: member.name_override,
-        })
-        orderedKeys.push(member.node_key)
-      } else if (!existing.name_override && member.name_override) {
-        existing.name_override = member.name_override
-      }
-    }
+  const keys = new Set<string>()
+  for (const group of nodeGroups) {
+    for (const m of group.nodes) if (m.enabled) keys.add(m.node_key)
   }
-  if (orderedKeys.length === 0) return null
+  const loaded = await loadNodesByKeys(env, ring, [...keys])
+  if (!loaded.length) return null
+  const byKey = new Map(loaded.map((node) => [node.node_key, node]))
 
-  const nodeBundles = await loadNodesByKeys(env, ring, orderedKeys)
-  if (nodeBundles.length === 0) return null
-
-  const present = new Set(nodeBundles.map((n) => n.node_key))
-  const selections = orderedKeys
-    .filter((k) => present.has(k))
-    .map((k, index) => ({
-      node_key: k,
-      position: index,
-      name_override: selectionByKey.get(k)?.name_override ?? null,
-    }))
-
-  // 仅包含有效成员的分组参与配置输出；保持用户排列的顺序
+  // 一条物理节点只解密一次。不同组的覆盖名独立，相同输出名复用一份代理定义。
+  const nodes: LoadedNode[] = []
+  const selections: PreparedPlan['selections'] = []
   const groups: ResolvedGroupInput[] = []
-  for (const g of nodeGroups) {
-    const members = g.nodes
-      .filter((m) => m.enabled !== 0 && present.has(m.node_key))
-      .map((m) => m.node_key)
-    if (members.length === 0) continue
-    groups.push({
-      id: g.id,
-      name: g.name,
-      position: g.position,
-      members,
-    })
+  const aliases = new Map<string, Map<string, string>>()
+  for (const group of nodeGroups) {
+    const members: string[] = []
+    for (const m of group.nodes) {
+      const node = byKey.get(m.node_key)
+      if (!node || !m.enabled) continue
+      const name = m.name_override || String(node.ir.name)
+      const names = aliases.get(m.node_key) ?? new Map<string, string>()
+      let id = names.get(name)
+      if (!id) {
+        id = names.size ? `${m.node_key}:${names.size}` : m.node_key
+        names.set(name, id)
+        aliases.set(m.node_key, names)
+        nodes.push({ ...node, node_key: id })
+        selections.push({ node_key: id, position: selections.length, name_override: m.name_override })
+      }
+      members.push(id)
+    }
+    if (members.length) groups.push({ id: group.id, name: group.name, position: group.position, members })
   }
-
-  return {
-    profile: { name: profileName, target },
-    nodes: nodeBundles.map((n) => ({
-      node_key: n.node_key,
-      ir: n.ir,
-      source_name: n.source_name,
-      source_id: n.source_id,
-    })),
-    selections,
-    groups,
-  }
+  return { profile: { name: profileName, target }, nodes, selections, groups }
 }
 
 /** 执行一次完整渲染（含解密与 WASM 渲染）。 */

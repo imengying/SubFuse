@@ -1,10 +1,11 @@
 /** 节点池：筛选/搜索、节点编辑、手工导入、级联清理预览与执行。 */
 import { el, icon, ICONS } from '../ui/dom'
-import { badge, button, field, note, openDialog, protocolBadge, textareaInput, textInput } from '../ui/components'
+import { badge, button, note, openDialog, protocolBadge, textInput } from '../ui/components'
 import { card } from '../ui/parts'
 import { statusLabel } from '../ui/format'
 import { apiErrorMessage, type ApiClient } from '../api'
 import { toast } from '../ui/toast'
+import { openNodeImport } from './node-import'
 import { openEditNode } from './node-edit'
 import type { AppState, ImpactPreview, NodeItem } from '../types'
 
@@ -26,8 +27,10 @@ export function renderNodes(
   state: AppState,
   view: NodesViewState,
   reload: () => Promise<void>,
+  create = false,
 ): HTMLElement {
-  const sourceName = (id: number) => state.sources.find((s) => s.id === id)?.name ?? `源 #${id}`
+  const sourceById = new Map(state.sources.map((s) => [s.id, s]))
+  const sourceName = (id: number) => sourceById.get(id)?.name ?? `源 #${id}`
 
   const searchInput = textInput(view.search, '搜索节点名')
   searchInput.addEventListener('input', () => {
@@ -93,7 +96,13 @@ export function renderNodes(
       return
     }
 
-    const lines: Node[] = []
+    const wanted = new Set(nodeKeys)
+    const targets = view.nodes.filter((n) => wanted.has(n.node_key))
+    const lines: Node[] = [
+      el('div', { class: 'cleanup-targets muted text-xs' },
+        ...targets.map((n) => el('div', { text: `${n.display_name ?? n.name} · ${sourceName(n.source_id)} · ${n.server}:${n.port}` })),
+      ),
+    ]
     if (preview.profiles.length === 0) {
       lines.push(el('div', { class: 'muted text-sm', text: '这些节点当前没有被任何订阅或节点分组引用。' }))
     }
@@ -108,7 +117,7 @@ export function renderNodes(
             el('strong', { text: profile.name }),
             el('span', {
               class: 'muted text-xs',
-              text: `移除 ${profile.removed_nodes} 个节点${
+              text: action === 'disable' ? '引用这些节点的分组将保留绑定' : `移除 ${profile.removed_nodes} 个节点${
                 profile.emptied_groups.length > 0 ? ` · 分组将变空：${profile.emptied_groups.join('、')}` : ''
               }`,
             }),
@@ -123,7 +132,7 @@ export function renderNodes(
       note(
         action === 'delete'
           ? `将删除 ${preview.will_delete_nodes} 个节点，并清理 ${preview.removed_bindings} 处绑定。`
-          : `将停用 ${preview.will_delete_nodes} 个节点，并清理 ${preview.removed_bindings} 处绑定。`,
+          : `将停用 ${targets.length} 个节点。重新启用后，原有分组将恢复使用这些节点。`,
         'warning',
         { alert: true },
       ),
@@ -132,12 +141,12 @@ export function renderNodes(
 
     openDialog({
       title: action === 'delete' ? '确认级联清理' : '确认停用节点',
-      description: '以下影响面已按当前数据计算。执行不可撤销。',
+      description: action === 'delete' ? '请核对下列节点，删除操作无法撤销。' : undefined,
       content: body,
       actions: [
         { label: '取消', onClick: () => undefined },
         {
-          label: action === 'delete' ? '删除并清理' : '停用并清理',
+          label: action === 'delete' ? '删除并清理' : '确认停用',
           variant: 'danger',
           onClick: async () => {
             try {
@@ -147,6 +156,7 @@ export function renderNodes(
               await reload()
             } catch (err) {
               toast(apiErrorMessage(err), 'danger')
+              return false
             }
           },
         },
@@ -154,8 +164,28 @@ export function renderNodes(
     })
   }
 
+  const selectionSummary = el('span', { class: 'text-xs muted', attrs: { role: 'status' } })
+  const clearChoice = button({
+    label: '清空选择', variant: 'quiet', size: 'sm',
+    onClick: () => {
+      view.selected.clear()
+      rerenderList()
+    },
+  })
+  const selectionBar = el('div', { class: 'row-wrap selection-bar', attrs: { hidden: true } }, selectionSummary, clearChoice)
+  const updateSelection = (rows: NodeItem[]) => {
+    const count = view.selected.size
+    selectionBar.hidden = count === 0
+    if (count > 0) {
+      const hidden = count - rows.slice(0, view.visible).filter((n) => view.selected.has(n.node_key)).length
+      selectionSummary.textContent = `已选 ${count} 个${hidden ? `（含当前筛选外 ${hidden} 个）` : ''}`
+    }
+    for (const btn of toolbar.querySelectorAll('button')) btn.disabled = !count
+  }
+
   const rerenderList = () => {
     const rows = filtered()
+    updateSelection(rows)
     if (rows.length === 0) {
       listHost.replaceChildren(
         el(
@@ -183,6 +213,7 @@ export function renderNodes(
       checkbox.addEventListener('change', () => {
         if (checkbox.checked) view.selected.add(node.node_key)
         else view.selected.delete(node.node_key)
+        updateSelection(rows)
       })
 
       const status = statusLabel(node.status)
@@ -192,6 +223,7 @@ export function renderNodes(
         protocolBadge(node.protocol),
         badge(status.text, status.tone),
       )
+      if (!sourceById.get(node.source_id)?.enabled) meta.append(badge('源已停用', 'warn'))
       if (node.refresh_state === 'updated') meta.append(badge('已更新', 'warn'))
       if (node.display_name && node.display_name !== node.name) meta.append(badge('已改名', 'default'))
 
@@ -260,71 +292,8 @@ export function renderNodes(
     listHost.replaceChildren(host)
   }
 
-  const openImport = () => {
-    const hasSources = state.sources.length > 0
-    const sourceSelectInline = el(
-      'select',
-      { class: 'select' },
-      ...state.sources.map((s) => el('option', { text: s.name, attrs: { value: String(s.id) } })),
-      el('option', { text: '+ 新建手工源', attrs: { value: 'new' } }),
-    ) as HTMLSelectElement
-    const sourceNameInput = textInput('', '例如：自建节点')
-    const sourceNameField = field({ label: '源名称' }, sourceNameInput)
-
-    const syncSourceNameField = () => {
-      sourceNameField.style.display = !hasSources || sourceSelectInline.value === 'new' ? '' : 'none'
-    }
-    syncSourceNameField()
-    sourceSelectInline.addEventListener('change', syncSourceNameField)
-
-    const content = textareaInput('', '粘贴分享链接、Base64 或 Clash YAML…')
-    const errorHost = el('div')
-
-    openDialog({
-      title: '导入节点',
-      content: el(
-        'div',
-        { class: 'stack-sm' },
-        hasSources ? field({ label: '导入到源' }, sourceSelectInline) : null,
-        sourceNameField,
-        field({ label: '节点内容' }, content),
-        errorHost,
-      ),
-      actions: [
-        { label: '取消', onClick: () => undefined },
-        {
-          label: '导入',
-          variant: 'primary',
-          onClick: async () => {
-            errorHost.replaceChildren()
-            const creatingNew = !hasSources || sourceSelectInline.value === 'new'
-            const nextSourceName = sourceNameInput.value.trim()
-            if (creatingNew && !nextSourceName) {
-              errorHost.append(note('请输入源名称', 'danger', { alert: true }))
-              throw new Error('validation')
-            }
-            if (!content.value.trim()) {
-              errorHost.append(note('内容不能为空', 'danger', { alert: true }))
-              throw new Error('validation')
-            }
-            try {
-              const res = await api.post<{ stats: { added: number; updated: number } }>('/api/nodes/import', {
-                source_id: creatingNew ? undefined : Number(sourceSelectInline.value),
-                source_name: creatingNew ? nextSourceName : undefined,
-                content: content.value,
-              })
-              toast(`导入完成：新增 ${res.stats.added} · 更新 ${res.stats.updated}`, 'success')
-              await reload()
-            } catch (err) {
-              const message = apiErrorMessage(err)
-              errorHost.append(note(message, 'danger', { alert: true }))
-              throw new Error(message)
-            }
-          },
-        },
-      ],
-    })
-  }
+  const openImport = () => openNodeImport(api, state.sources, reload)
+  if (create) openImport()
 
   const importButton = button({
     label: '导入节点',
@@ -361,7 +330,7 @@ export function renderNodes(
   return el(
     'div',
     { class: 'stack' },
-    card('节点池', el('div', { class: 'stack' }, toolbar, listHost), '筛选、编辑与批量清理', {
+    card('节点池', el('div', { class: 'stack' }, toolbar, selectionBar, listHost), '筛选、编辑与批量清理', {
       action: importButton,
     }),
   )

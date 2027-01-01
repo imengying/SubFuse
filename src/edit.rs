@@ -27,13 +27,16 @@ pub struct NodeEditPatch {
     pub password: Option<String>,
     pub username: Option<String>,
     pub cipher: Option<String>,
+    pub private_key: Option<String>,
+    pub public_key: Option<String>,
+    pub preshared_key: Option<String>,
+    pub local_address_v4: Option<String>,
+    pub local_address_v6: Option<String>,
     pub flow: Option<String>,
     pub encryption: Option<String>,
     pub obfs: Option<String>,
     pub obfs_password: Option<String>,
     pub plugin: Option<String>,
-    /// 换协议时显式清空旧协议的凭据字段（只认 uuid / password / username）
-    pub clear_credentials: Vec<String>,
 
     // ---- TLS ----
     pub tls: Option<bool>,
@@ -124,7 +127,20 @@ fn apply(ir: &mut NodeIR, patch: &NodeEditPatch) -> Result<(), String> {
         if !crate::ir::is_known_protocol(&protocol) {
             return Err(format!("不支持的协议：{protocol}"));
         }
-        ir.protocol = protocol;
+        if ir.protocol != protocol {
+            // 仅保留通用设置，避免把旧协议的凭据和专用参数带入新协议。
+            *ir = NodeIR {
+                protocol,
+                name: ir.name.clone(),
+                server: ir.server.clone(),
+                port: ir.port,
+                tls: ir.tls.clone(),
+                transport: ir.transport.clone(),
+                udp: ir.udp,
+                tfo: ir.tfo,
+                ..Default::default()
+            };
+        }
     }
 
     if let Some(server) = &patch.server {
@@ -145,16 +161,6 @@ fn apply(ir: &mut NodeIR, patch: &NodeEditPatch) -> Result<(), String> {
         ir.port = port as u16;
     }
 
-    // 换协议时清掉旧协议的凭据字段：uuid 留在 trojan 节点里会被渲染成多余字段
-    for field in &patch.clear_credentials {
-        match field.as_str() {
-            "uuid" => ir.uuid.clear(),
-            "password" => ir.password.clear(),
-            "username" => ir.username.clear(),
-            other => return Err(format!("不能清空字段 {other}")),
-        }
-    }
-
     if let Some(uuid) = &patch.uuid {
         ir.uuid = clean(uuid);
     }
@@ -166,6 +172,17 @@ fn apply(ir: &mut NodeIR, patch: &NodeEditPatch) -> Result<(), String> {
     }
     if let Some(cipher) = &patch.cipher {
         ir.cipher = clean(cipher);
+    }
+    for (value, field) in [
+        (&patch.private_key, &mut ir.private_key),
+        (&patch.public_key, &mut ir.public_key),
+        (&patch.preshared_key, &mut ir.preshared_key),
+        (&patch.local_address_v4, &mut ir.local_address_v4),
+        (&patch.local_address_v6, &mut ir.local_address_v6),
+    ] {
+        if let Some(value) = value {
+            *field = clean(value);
+        }
     }
     if let Some(flow) = &patch.flow {
         ir.flow = clean(flow);
@@ -218,6 +235,9 @@ fn apply(ir: &mut NodeIR, patch: &NodeEditPatch) -> Result<(), String> {
         ir.transport.grpc_service_name = clean(service);
     }
 
+    if let Some(label) = ir.missing_required_field() {
+        return Err(format!("{} 的{label}不能为空", ir.protocol));
+    }
     Ok(())
 }
 
@@ -388,20 +408,19 @@ mod tests {
     }
 
     #[test]
-    fn reject_clearing_non_credential_field() {
+    fn reject_clearing_required_credential() {
         let out = edit_node(request(NodeEditPatch {
-            clear_credentials: vec!["server".into()],
+            uuid: Some(String::new()),
             ..Default::default()
         }));
         assert!(!out.ok);
     }
 
     #[test]
-    fn switching_protocol_can_clear_old_credential() {
+    fn switching_protocol_clears_old_credential() {
         let out = edit_node(request(NodeEditPatch {
             protocol: Some("trojan".into()),
             password: Some("pw".into()),
-            clear_credentials: vec!["uuid".into()],
             ..Default::default()
         }));
         assert!(out.ok);

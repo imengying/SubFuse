@@ -18,6 +18,10 @@ pub fn yaml_quote(s: &str) -> String {
         || s.contains('}')
         || s.contains('[')
         || s.contains(']')
+        || s.starts_with("- ")
+        || s.starts_with("? ")
+        || s == "-"
+        || s == "?"
         || s.contains(',')
         || s.contains('&')
         || s.contains('*')
@@ -29,9 +33,8 @@ pub fn yaml_quote(s: &str) -> String {
         || s.contains('`')
         || matches!(s, "true" | "false" | "null" | "~" | "yes" | "no" | "on" | "off")
         || s.parse::<f64>().is_ok();
-    if needs_quote {
-        let escaped = s.replace('\\', "\\\\").replace('"', "\\\"");
-        format!("\"{escaped}\"")
+    if needs_quote || s.chars().any(char::is_control) {
+        serde_json::to_string(s).expect("string is serializable")
     } else {
         s.to_string()
     }
@@ -384,13 +387,9 @@ pub fn render_mihomo(plan: &PlanResponse, profile_name: &str) -> String {
     }
     out.push('\n');
     out.push_str("rules:\n");
-    out.push_str("  - MATCH,");
-    out.push_str(&yaml_quote(
-        plan.groups
-            .first()
-            .map(|g| g.name.as_str())
-            .unwrap_or("DIRECT"),
-    ));
+    let group = plan.groups.first().map(|g| g.name.as_str()).unwrap_or("DIRECT");
+    out.push_str("  - ");
+    out.push_str(&yaml_quote(&format!("MATCH,{group}")));
     out.push('\n');
     let _ = profile_name;
     out
@@ -449,7 +448,7 @@ mod tests {
         assert!(yaml.contains("public-key: PUBKEY"));
         assert!(yaml.contains("proxy-groups:"));
         assert!(yaml.contains("rules:"));
-        assert!(yaml.contains("- MATCH,选择"));
+        assert!(yaml.contains(r#"- "MATCH,选择""#));
         assert!(yaml.contains("flow: xtls-rprx-vision"));
     }
 

@@ -23,7 +23,8 @@ export function renderSubscriptions(
   state: AppState,
   reload: () => Promise<void>,
   openPreview: (profile: ProfileBundle) => void,
-  openNodeGroups?: (profile: ProfileBundle) => void,
+  openNodeGroups: (profile: ProfileBundle) => void,
+  create = false,
 ): HTMLElement {
   const openEditor = (profile: ProfileBundle | null) => {
     let enabled = profile ? profile.enabled : true
@@ -34,7 +35,7 @@ export function renderSubscriptions(
       title: profile ? '编辑订阅' : '创建订阅',
       content: el(
         'div',
-        { class: 'stack' },
+        { class: 'stack-sm' },
         field({ label: '名称' }, nameInput),
         switchField('启用', enabled, (value) => {
           enabled = value
@@ -51,7 +52,7 @@ export function renderSubscriptions(
             const name = nameInput.value.trim()
             if (!name) {
               errorHost.append(note('订阅名称不能为空', 'danger', { alert: true }))
-              throw new Error('validation')
+              return false
             }
             try {
               const payload = { name, enabled }
@@ -62,7 +63,7 @@ export function renderSubscriptions(
             } catch (err) {
               const message = apiErrorMessage(err)
               errorHost.append(note(message, 'danger', { alert: true }))
-              throw new Error(message)
+              return false
             }
           },
         },
@@ -70,12 +71,15 @@ export function renderSubscriptions(
     })
   }
 
+  if (create) openEditor(null)
+
   const rows = state.profiles.map((profile) => {
+    const ready = profile.enabled && profile.node_count > 0
     const statusBadges = el(
       'div',
       { class: 'row-wrap' },
       el('strong', { text: profile.name }),
-      profile.enabled ? badge('启用', 'ok') : badge('停用', 'danger'),
+      !profile.enabled ? badge('停用', 'danger') : ready ? badge('启用', 'ok') : badge('待绑定', 'warn'),
     )
 
     const controls = el(
@@ -113,17 +117,15 @@ export function renderSubscriptions(
         },
         icon(ICONS.eye, 16),
       ),
-      openNodeGroups
-        ? el(
-            'button',
-            {
-              class: 'icon-act',
-              attrs: { type: 'button', title: '管理节点分组', 'aria-label': `管理 ${profile.name} 节点分组` },
-              on: { click: () => openNodeGroups(profile) },
-            },
-            icon(ICONS.folder, 16),
-          )
-        : null,
+      el(
+        'button',
+        {
+          class: 'icon-act',
+          attrs: { type: 'button', title: '管理节点分组', 'aria-label': `管理 ${profile.name} 节点分组` },
+          on: { click: () => openNodeGroups(profile) },
+        },
+        icon(ICONS.folder, 16),
+      ),
       el(
         'button',
         {
@@ -149,8 +151,8 @@ export function renderSubscriptions(
               if (!confirmed) return
               try {
                 const res = await api.post<{ token: string }>(`/api/profiles/${profile.id}/reset-token`)
-                await copyText(subscriptionUrl(res.token))
-                toast('新链接已复制', 'success')
+                const copied = await copyText(subscriptionUrl(res.token))
+                toast(copied ? '新链接已复制' : '密钥已重置', 'success')
                 await reload()
               } catch (err) {
                 toast(apiErrorMessage(err), 'danger')

@@ -310,7 +310,6 @@ describe('节点编辑', () => {
       node_key: sgKey,
       protocol: 'trojan',
       password: 'new-password',
-      clear_credentials: ['uuid'],
     })
     expect(res.status).toBe(200)
     const body = await json(res)
@@ -326,7 +325,6 @@ describe('节点编辑', () => {
       node_key: sgKey,
       protocol: 'vless',
       uuid: '11111111-1111-4111-8111-111111111111',
-      clear_credentials: ['password'],
     })
     expect(back.status).toBe(200)
     sgKey = String((await json(back)).node_key ?? sgKey)

@@ -2,7 +2,7 @@
  * 设置页：站点名称与 Cloudflare Turnstile。
  */
 import { el } from '../ui/dom'
-import { field, note, switchField, textInput } from '../ui/components'
+import { confirmDialog, field, note, switchField, textInput } from '../ui/components'
 import { card } from '../ui/parts'
 import { apiErrorMessage, type ApiClient } from '../api'
 import { toast } from '../ui/toast'
@@ -64,6 +64,12 @@ export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTM
     saveButton.addEventListener('click', async () => {
       errorHost.replaceChildren()
       errorHost.hidden = true
+      if (enabledInput?.checked && (!siteKey.value.trim() || (!turnstile.has_secret && !secret.value.trim()))) {
+        errorHost.hidden = false
+        errorHost.append(note('请先填写 Site Key 和 Secret Key，再启用人机验证。', 'danger', { alert: true }))
+        return
+      }
+      clearSecret.disabled = true
       saveButton.disabled = true
       saveButton.textContent = '保存中…'
       try {
@@ -78,7 +84,7 @@ export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTM
         const saved = await api.put<SettingsResponse>('/api/settings', payload)
         secret.value = ''
         secret.placeholder = saved.turnstile.has_secret ? '已配置（留空不变）' : 'Secret Key'
-        clearSecret.disabled = !saved.turnstile.has_secret
+        Object.assign(turnstile, saved.turnstile)
         drawStatus(saved.turnstile_state, saved.turnstile_warning)
         toast(
           saved.turnstile_state === 'broken' ? '已保存，但密钥不完整' : '设置已保存',
@@ -90,23 +96,36 @@ export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTM
         errorHost.replaceChildren(note(apiErrorMessage(err), 'danger', { alert: true }))
       } finally {
         saveButton.disabled = false
+        clearSecret.disabled = !turnstile.has_secret
         saveButton.textContent = '保存设置'
       }
     })
 
     clearSecret.addEventListener('click', async () => {
+      if (!await confirmDialog({
+        title: '确认清除私钥？',
+        description: '清除后会同时关闭登录人机验证。重新启用需要再次填写私钥。',
+        danger: true, confirmLabel: '关闭并清除',
+      })) return
+      clearSecret.disabled = saveButton.disabled = true
       errorHost.replaceChildren()
       errorHost.hidden = true
       try {
-        const saved = await api.put<SettingsResponse>('/api/settings', { turnstile: { clear_secret: true } })
+        const saved = await api.put<SettingsResponse>('/api/settings', { turnstile: { enabled: false, clear_secret: true } })
+        Object.assign(turnstile, saved.turnstile)
+        if (enabledInput) enabledInput.checked = false
+        secret.value = ''
         secret.placeholder = 'Secret Key'
         clearSecret.disabled = true
         drawStatus(saved.turnstile_state, saved.turnstile_warning)
-        toast('已清除私钥', 'success')
+        toast('已关闭人机验证并清除私钥', 'success')
         await reload()
       } catch (err) {
         errorHost.hidden = false
         errorHost.replaceChildren(note(apiErrorMessage(err), 'danger', { alert: true }))
+      } finally {
+        clearSecret.disabled = !turnstile.has_secret
+        saveButton.disabled = false
       }
     })
 

@@ -32,6 +32,13 @@ fn sanitize(n: NodeIR, warnings: &mut Vec<Warning>) -> Option<NodeIR> {
         ));
         return None;
     }
+    if let Some(field) = n.missing_required_field() {
+        warnings.push(Warning::new(
+            "missing_required_field",
+            format!("{} 缺少{field}", n.protocol),
+        ));
+        return None;
+    }
     if n.name.is_empty() {
         n.name = format!("{}:{}", n.server, n.port);
     }
@@ -158,6 +165,7 @@ fn parse_json_nodes(text: &str) -> (Vec<NodeIR>, Vec<Warning>) {
     } else if let Some(arr) = value.get("proxies").and_then(|p| p.as_array()) {
         arr.clone()
     } else {
+        warnings.push(Warning::new("missing_proxies", "JSON 缺少节点列表"));
         return (Vec::new(), warnings);
     };
 

@@ -2,7 +2,7 @@
  * D1 仓储：订阅源、节点池（含刷新继承）、Profile、节点分组（含 db.batch 级联清理）。
  * 所有敏感列以 `*_enc` 加密存储，读写走 crypto.seal / open。
  */
-import type { Env } from './env'
+import { ApiError, type Env } from './env'
 import { open, randomToken, seal, sha256Hex, type KeyRing } from './crypto'
 import { chunked, placeholders } from './sql'
 
@@ -166,7 +166,8 @@ export async function createSource(env: Env, ring: KeyRing, input: SourceInput):
   return id
 }
 
-export async function updateSource(env: Env, ring: KeyRing, id: number, input: SourceInput): Promise<void> {
+export async function updateSource(env: Env, ring: KeyRing, source: SourceRow, input: SourceInput): Promise<number[]> {
+  const id = source.id
   const now = Date.now()
   const urlEnc = input.url ? await seal(ring, input.url, sourceCtx(id)) : null
   const sets: string[] = ['name = ?', 'enabled = ?', 'updated_at = ?']
@@ -188,14 +189,29 @@ export async function updateSource(env: Env, ring: KeyRing, id: number, input: S
     binds.push(input.sort_order)
   }
   binds.push(id)
-  await env.DB.prepare(`UPDATE sources SET ${sets.join(', ')} WHERE id = ?`).bind(...binds).run()
+  const statements = [env.DB.prepare(`UPDATE sources SET ${sets.join(', ')} WHERE id = ?`).bind(...binds)]
+  const ids: number[] = []
+  // 来源名称用于重名消歧，停用源只暂停输出，原节点和绑定留待恢复。
+  if (source.name !== input.name.trim() || source.enabled !== (input.enabled === false ? 0 : 1)) {
+    const { results } = await env.DB.prepare(
+      `SELECT DISTINCT g.profile_id FROM nodes n
+         JOIN node_group_nodes b ON n.node_key = b.node_key
+         JOIN node_groups g ON g.id = b.group_id WHERE n.source_id = ?`,
+    ).bind(id).all<{ profile_id: number }>()
+    for (const { profile_id } of results) {
+      ids.push(profile_id)
+      statements.push(bumpProfileRevision(env, profile_id, now))
+    }
+  }
+  await env.DB.batch(statements)
+  return ids
 }
 
 // ---------------------------------------------------------------------------
 // nodes
 // ---------------------------------------------------------------------------
 
-interface ParsedNodeFromWasm {
+export interface ParsedNodeFromWasm {
   node_key: string
   content_hash: string
   credential_id: string
@@ -235,182 +251,153 @@ function syncSourceCounts(env: Env, sourceId: number, now: number): D1PreparedSt
   ).bind(sourceId, sourceId, now, sourceId)
 }
 
-/**
- * 刷新/合并单个源的节点池：
- * 1) 先按 node_key 命中；content_hash 相同不写
- * 2) 未命中但 (source_id, origin_name) 命中别名 → 先插新节点再迁 node_group_nodes 绑定（满足外键顺序），标 updated
- * 3) mode='replace'（远端全量刷新）时，本次未出现的未编辑节点标 stale；
- *    mode='merge'（手工导入）时保留原有节点不标 stale
- */
+/** 全量刷新和明确选择按名称替换的手工导入可继承唯一同名节点的绑定。 */
 export async function refreshSourceNodes(
   env: Env,
   ring: KeyRing,
   sourceId: number,
   parsed: ParsedNodeFromWasm[],
   warnings: unknown[],
-  mode: 'replace' | 'merge' = 'replace',
+  mode: 'replace' | 'merge' | 'merge_by_name' = 'replace',
 ): Promise<RefreshStats> {
   const now = Date.now()
   const existing = await env.DB.prepare(
-    'SELECT node_key, content_hash, name, status, edited FROM nodes WHERE source_id = ?',
+    'SELECT node_key, content_hash, name, display_name, status, edited FROM nodes WHERE source_id = ?',
   )
     .bind(sourceId)
-    .all<{ node_key: string; content_hash: string; name: string; status: string; edited: number }>()
+    .all<{ node_key: string; content_hash: string; name: string; display_name: string | null; status: string; edited: number }>()
   const byKey = new Map((existing.results ?? []).map((r) => [r.node_key, r]))
 
-  const aliases = await env.DB.prepare(
-    'SELECT origin_name, node_key FROM source_node_aliases WHERE source_id = ?',
-  )
-    .bind(sourceId)
-    .all<{ origin_name: string; node_key: string }>()
-  const aliasMap = new Map((aliases.results ?? []).map((r) => [r.origin_name, r.node_key]))
+  const aliasMap = new Map<string, string>()
+  if (mode === 'replace') {
+    const { results } = await env.DB.prepare(
+      'SELECT origin_name, node_key FROM source_node_aliases WHERE source_id = ?',
+    ).bind(sourceId).all<{ origin_name: string; node_key: string }>()
+    for (const row of results) aliasMap.set(row.origin_name, row.node_key)
+  }
 
   const statements: D1PreparedStatement[] = []
-  const seenKeys = new Set<string>()
+  const seenKeys = new Set(parsed.map((node) => node.node_key))
+  const incomingNames = new Map<string, number>()
+  const liveNames = new Map<string, number>()
+  for (const { origin_name } of parsed) incomingNames.set(origin_name, (incomingNames.get(origin_name) ?? 0) + 1)
+  for (const row of byKey.values()) {
+    if (row.status === 'stale') continue
+    liveNames.set(row.name, (liveNames.get(row.name) ?? 0) + 1)
+    if (mode === 'merge_by_name') aliasMap.set(row.name, row.node_key)
+  }
+
   const replacedKeys = new Set<string>()
+  const changed = new Set<string>()
   let added = 0
   let updated = 0
   let restored = 0
-  const affected = new Set<number>()
-
+  let staled = 0
   for (const p of parsed) {
-    seenKeys.add(p.node_key)
-    const prev = byKey.get(p.node_key)
-    if (prev) {
-      if (prev.edited === 1) {
-        statements.push(
-          env.DB.prepare('UPDATE nodes SET last_seen_at = ? WHERE node_key = ?').bind(now, p.node_key),
-        )
-        continue
-      }
-      if (prev.content_hash !== p.content_hash) {
-        const irEnc = await seal(ring, JSON.stringify(p.ir), irCtx(p.node_key))
-        const credEnc = await seal(ring, JSON.stringify(splitCred(p.ir)), credCtx(p.node_key))
-        statements.push(
-          env.DB.prepare(
-            `UPDATE nodes SET content_hash = ?, name = ?, ir_enc = ?, cred_enc = ?, status = 'active',
-               refresh_state = 'stable', last_seen_at = ?, updated_at = ? WHERE node_key = ?`,
-          ).bind(p.content_hash, p.origin_name, irEnc, credEnc, now, now, p.node_key),
-        )
-        updated += 1
-        const ids = await profilesReferencing(env, p.node_key)
-        ids.forEach((id) => affected.add(id))
-      } else if (prev.status === 'stale') {
-        statements.push(
-          env.DB.prepare(
-            `UPDATE nodes SET status = 'active', last_seen_at = ?, updated_at = ? WHERE node_key = ?`,
-          ).bind(now, now, p.node_key),
-        )
-        restored += 1
-        const ids = await profilesReferencing(env, p.node_key)
-        ids.forEach((id) => affected.add(id))
-      } else {
-        statements.push(
-          env.DB.prepare('UPDATE nodes SET last_seen_at = ? WHERE node_key = ?').bind(now, p.node_key),
-        )
-      }
+    const key = p.node_key
+    const prev = byKey.get(key)
+    if (prev?.edited) {
+      statements.push(env.DB.prepare('UPDATE nodes SET last_seen_at = ? WHERE node_key = ?').bind(now, key))
       continue
     }
 
-    const aliasKey = aliasMap.get(p.origin_name)
-    const candidate = aliasKey && aliasKey !== p.node_key ? byKey.get(aliasKey) : undefined
-    const inherited = candidate && candidate.edited !== 1 ? candidate : undefined
+    // 已经见过的历史节点也可能是本轮替换目标，例如地址 A → B → A。
+    const alias = aliasMap.get(p.origin_name)
+    const candidate = alias && !seenKeys.has(alias) ? byKey.get(alias) : undefined
+    const unique = incomingNames.get(p.origin_name) === 1
+    const inherited = unique && candidate && !candidate.edited &&
+      candidate.name === p.origin_name && (liveNames.get(p.origin_name) ?? 0) <= 1 &&
+      (!prev || prev.status === 'stale') ? candidate : undefined
+    const status = (inherited ?? prev)?.status === 'disabled' ? 'disabled' : 'active'
+    const displayName = inherited ? inherited.display_name : prev?.display_name ?? null
 
-    const irEnc = await seal(ring, JSON.stringify(p.ir), irCtx(p.node_key))
-    const credEnc = await seal(ring, JSON.stringify(splitCred(p.ir)), credCtx(p.node_key))
-
-    // 外键约束要求：先插新节点行，再迁移 node_group_nodes 绑定
-    statements.push(
-      env.DB.prepare(
-        `INSERT OR REPLACE INTO nodes
+    if (!prev || prev.content_hash !== p.content_hash) {
+      const irEnc = await seal(ring, JSON.stringify(p.ir), irCtx(key))
+      const credEnc = await seal(ring, JSON.stringify(splitCred(p.ir)), credCtx(key))
+      statements.push(env.DB.prepare(
+        `INSERT INTO nodes
           (node_key, source_id, protocol, server, port, credential_id, transport_identity, content_hash,
-           name, display_name, status, refresh_state, ir_enc, cred_enc, parse_warning, first_seen_at, last_seen_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'active', ?, ?, ?, NULL, ?, ?, ?)`,
-      ).bind(
-        p.node_key,
-        sourceId,
-        p.protocol,
-        p.server,
-        p.port,
-        p.credential_id,
-        p.transport_identity,
-        p.content_hash,
-        p.origin_name,
-        inherited ? 'updated' : 'stable',
-        irEnc,
-        credEnc,
-        now,
-        now,
-        now,
-      ),
-    )
-
-    if (inherited && aliasKey) {
-      replacedKeys.add(aliasKey)
-      const groupRows = await env.DB.prepare(
-        `SELECT ngn.group_id, ngn.position, ngn.name_override, ngn.enabled, ngn.added_at, g.profile_id
-           FROM node_group_nodes ngn
-           JOIN node_groups g ON g.id = ngn.group_id
-          WHERE ngn.node_key = ?`,
-      )
-        .bind(aliasKey)
-        .all<{
-          group_id: number
-          position: number
-          name_override: string | null
-          enabled: number
-          added_at: number
-          profile_id: number
-        }>()
-      for (const row of groupRows.results ?? []) {
-        statements.push(
-          env.DB.prepare('DELETE FROM node_group_nodes WHERE node_key = ? AND group_id = ?').bind(aliasKey, row.group_id),
-        )
-        statements.push(
-          env.DB.prepare(
-            'INSERT OR REPLACE INTO node_group_nodes (group_id, node_key, position, name_override, enabled, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          ).bind(row.group_id, p.node_key, row.position, row.name_override, row.enabled, row.added_at, now),
-        )
-        affected.add(row.profile_id)
+           name, display_name, status, refresh_state, ir_enc, cred_enc, first_seen_at, last_seen_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(node_key) DO UPDATE SET
+           content_hash = excluded.content_hash, name = excluded.name, server = excluded.server,
+           display_name = excluded.display_name, status = excluded.status, refresh_state = excluded.refresh_state,
+           ir_enc = excluded.ir_enc, cred_enc = excluded.cred_enc,
+           last_seen_at = excluded.last_seen_at, updated_at = excluded.updated_at`,
+      ).bind(key, sourceId, p.protocol, p.server, p.port, p.credential_id, p.transport_identity, p.content_hash,
+        p.origin_name, displayName, status, inherited ? 'updated' : 'stable', irEnc, credEnc, now, now, now))
+      if (prev) changed.add(key)
+      if (!inherited) {
+        if (prev) updated++
+        else added++
       }
-      statements.push(
-        env.DB.prepare(`UPDATE nodes SET status = 'stale', updated_at = ? WHERE node_key = ?`).bind(now, aliasKey),
-      )
-      updated += 1
+    } else if (prev.status === 'stale') {
+      statements.push(env.DB.prepare(
+        `UPDATE nodes SET status = ?, display_name = ?, refresh_state = ?, last_seen_at = ?, updated_at = ? WHERE node_key = ?`,
+      ).bind(status, displayName, inherited ? 'updated' : 'stable', now, now, key))
+      changed.add(key)
+      if (!inherited) restored++
     } else {
-      added += 1
+      statements.push(env.DB.prepare('UPDATE nodes SET last_seen_at = ? WHERE node_key = ?').bind(now, key))
     }
 
-    statements.push(
-      env.DB.prepare(
-        'INSERT OR REPLACE INTO source_node_aliases (source_id, origin_name, node_key, updated_at) VALUES (?, ?, ?, ?)',
-      ).bind(sourceId, p.origin_name, p.node_key, now),
-    )
-  }
-
-  let staled = 0
-  if (mode === 'replace') {
-    for (const row of existing.results ?? []) {
-      if (seenKeys.has(row.node_key)) continue
-      if (replacedKeys.has(row.node_key)) continue
-      if (row.status === 'stale') continue
-      if (row.edited === 1) continue
+    if (inherited) {
+      const old = inherited.node_key
+      replacedKeys.add(old)
+      changed.add(old)
+      // 新行先于绑定写入，旧绑定最后释放。目标已在组内时保留其显式设置。
       statements.push(
-        env.DB.prepare(`UPDATE nodes SET status = 'stale', updated_at = ? WHERE node_key = ?`).bind(now, row.node_key),
+        env.DB.prepare(
+          `INSERT OR IGNORE INTO node_group_nodes (group_id, node_key, position, name_override, enabled, added_at, updated_at)
+           SELECT group_id, ?, position, name_override, enabled, added_at, ? FROM node_group_nodes WHERE node_key = ?`,
+        ).bind(key, now, old),
+        env.DB.prepare('DELETE FROM node_group_nodes WHERE node_key = ?').bind(old),
+        env.DB.prepare("UPDATE nodes SET status = 'stale', updated_at = ? WHERE node_key = ?").bind(now, old),
       )
-      staled += 1
-      const ids = await profilesReferencing(env, row.node_key)
-      ids.forEach((id) => affected.add(id))
+      updated++
+    }
+
+    if (mode === 'replace') {
+      if (unique && alias !== key) {
+        statements.push(env.DB.prepare(
+          'INSERT OR REPLACE INTO source_node_aliases (source_id, origin_name, node_key, updated_at) VALUES (?, ?, ?, ?)',
+        ).bind(sourceId, p.origin_name, key, now))
+      } else if (!unique && alias) {
+        statements.push(env.DB.prepare('DELETE FROM source_node_aliases WHERE source_id = ? AND origin_name = ?')
+          .bind(sourceId, p.origin_name))
+        aliasMap.delete(p.origin_name)
+      }
     }
   }
 
+  if (mode === 'replace') {
+    for (const row of byKey.values()) {
+      if (seenKeys.has(row.node_key) || replacedKeys.has(row.node_key)) continue
+      if (row.status !== 'active' || row.edited) continue
+      statements.push(env.DB.prepare("UPDATE nodes SET status = 'stale', updated_at = ? WHERE node_key = ?")
+        .bind(now, row.node_key))
+      changed.add(row.node_key)
+      staled++
+    }
+  }
+
+  // 在迁移前按旧绑定查询，批量获取需要换版本的订阅。
+  const affected = new Set<number>()
+  for (const part of chunked([...changed])) {
+    const { results } = await env.DB.prepare(
+      `SELECT DISTINCT g.profile_id FROM node_group_nodes b JOIN node_groups g ON g.id = b.group_id
+         WHERE b.node_key IN (${placeholders(part.length)})`,
+    ).bind(...part).all<{ profile_id: number }>()
+    for (const row of results) affected.add(row.profile_id)
+  }
+
+  // 手工追加到远端源时，只更新计数，不推迟抓取或覆盖上一次上游错误。
   statements.push(
+    syncSourceCounts(env, sourceId, now),
     env.DB.prepare(
-      `UPDATE sources SET last_refresh_at = ?, last_success_at = ?, last_error = NULL, last_warnings_json = ?,
-         node_count = (SELECT COUNT(*) FROM nodes WHERE source_id = ? AND status = 'active'),
-         stale_count = (SELECT COUNT(*) FROM nodes WHERE source_id = ? AND status = 'stale'),
-         updated_at = ? WHERE id = ?`,
-    ).bind(now, now, JSON.stringify(warnings), sourceId, sourceId, now, sourceId),
+      `UPDATE sources SET last_refresh_at = ?, last_success_at = ?, last_error = NULL, last_warnings_json = ?
+         WHERE id = ? AND (kind = 'manual' OR ? = 'replace')`,
+    ).bind(now, now, JSON.stringify(warnings), sourceId, mode),
   )
 
   for (const pid of affected) {
@@ -604,7 +591,7 @@ export async function editNode(
     for (const r of groupRows.results ?? []) {
       statements.push(
         env.DB.prepare(
-          'INSERT OR REPLACE INTO node_group_nodes (group_id, node_key, position, name_override, enabled, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          'INSERT INTO node_group_nodes (group_id, node_key, position, name_override, enabled, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
         ).bind(r.group_id, nextKey, r.position, r.name_override, r.enabled, r.added_at, now),
       )
       affected.add(r.profile_id)
@@ -688,6 +675,7 @@ export async function previewImpact(env: Env, req: CleanupRequest): Promise<Impa
   if (keys.length === 0) return { profiles: [], groups: [], removed_bindings: 0, will_delete_nodes: 0 }
 
   const profileNames = new Map<number, string>()
+  const preserve = req.action === 'disable' || req.action === 'source_disable'
   const profileKeys = new Map<number, Set<string>>()
   const groupAgg = new Map<
     number,
@@ -734,12 +722,12 @@ export async function previewImpact(env: Env, req: CleanupRequest): Promise<Impa
   const emptiedByProfile = new Map<number, string[]>()
   const groups: ImpactPreview['groups'] = []
   for (const g of groupAgg.values()) {
-    const remaining = Math.max(0, g.total - g.removed)
+    const remaining = preserve ? g.total : Math.max(0, g.total - g.removed)
     groups.push({
       id: g.id,
       name: g.name,
       profile_id: g.profile_id,
-      removed_members: g.removed,
+      removed_members: preserve ? 0 : g.removed,
       remaining_members: remaining,
     })
     if (remaining === 0) {
@@ -752,10 +740,13 @@ export async function previewImpact(env: Env, req: CleanupRequest): Promise<Impa
   const profiles = [...profileKeys.entries()].map(([id, set]) => ({
     id,
     name: profileNames.get(id) ?? '',
-    removed_nodes: set.size,
+    removed_nodes: preserve ? 0 : set.size,
     emptied_groups: emptiedByProfile.get(id) ?? [],
   }))
 
+  if (preserve) {
+    return { profiles, groups, removed_bindings: 0, will_delete_nodes: 0 }
+  }
   return { profiles, groups, removed_bindings: removedBindings, will_delete_nodes: keys.length }
 }
 
@@ -776,7 +767,7 @@ export async function executeCleanup(env: Env, req: CleanupRequest): Promise<Cle
   const statements: D1PreparedStatement[] = []
   const affectedSourceIds = new Set<number>()
 
-  if (keys.length > 0) {
+  if (keys.length > 0 && req.action !== 'source_disable') {
     const parts = chunked(keys)
     if (req.action !== 'source_delete') {
       for (const part of parts) {
@@ -789,23 +780,18 @@ export async function executeCleanup(env: Env, req: CleanupRequest): Promise<Cle
       }
     }
 
-    for (const part of parts) {
-      const ph = placeholders(part.length)
-      statements.push(env.DB.prepare(`DELETE FROM node_group_nodes WHERE node_key IN (${ph})`).bind(...part))
-    }
-
     switch (req.action) {
       case 'delete':
       case 'purge_stale':
       case 'source_delete':
         for (const part of parts) {
           const ph = placeholders(part.length)
+          statements.push(env.DB.prepare(`DELETE FROM node_group_nodes WHERE node_key IN (${ph})`).bind(...part))
           statements.push(env.DB.prepare(`DELETE FROM nodes WHERE node_key IN (${ph})`).bind(...part))
           statements.push(env.DB.prepare(`DELETE FROM source_node_aliases WHERE node_key IN (${ph})`).bind(...part))
         }
         break
       case 'disable':
-      case 'source_disable':
         for (const part of parts) {
           const ph = placeholders(part.length)
           statements.push(
@@ -852,7 +838,7 @@ async function resolveTargetNodeKeys(env: Env, req: CleanupRequest): Promise<str
       .all<{ node_key: string }>()
     return (results ?? []).map((r) => r.node_key)
   }
-  return req.node_keys ?? []
+  return [...new Set(req.node_keys ?? [])]
 }
 
 // ---------------------------------------------------------------------------
@@ -886,6 +872,7 @@ export async function listProfiles(env: Env, ring: KeyRing): Promise<ProfileBund
                FROM node_group_nodes ngn
                JOIN node_groups g ON g.id = ngn.group_id
                JOIN nodes n ON n.node_key = ngn.node_key
+               JOIN sources s ON s.id = n.source_id AND s.enabled = 1
               WHERE g.profile_id = p.id AND ngn.enabled = 1 AND n.status = 'active') AS node_count
        FROM profiles p
       ORDER BY p.sort_order ASC, p.id ASC`,
@@ -1038,6 +1025,20 @@ export async function getNodeGroup(env: Env, id: number): Promise<NodeGroupRow |
   return env.DB.prepare('SELECT * FROM node_groups WHERE id = ?').bind(id).first<NodeGroupRow>()
 }
 
+// 新建分组只能选择可用节点。已有分组保存整份快照时可以恢复暂停输出的绑定。
+async function validateInitialMembers(env: Env, selections: NodeSelectionInput[]) {
+  const keys = selections.map((m) => m.node_key)
+  if (new Set(keys).size !== keys.length) throw new ApiError(409, 'CONFLICT', '分组成员重复')
+  for (const part of chunked(keys)) {
+    const row = await env.DB.prepare(
+      `SELECT COUNT(*) AS count FROM nodes n JOIN sources s ON s.id = n.source_id
+        WHERE n.node_key IN (${placeholders(part.length)})
+          AND n.status = 'active' AND s.enabled = 1`,
+    ).bind(...part).first<{ count: number }>()
+    if (row?.count !== part.length) throw new ApiError(409, 'CONFLICT', '所选节点已不可用，请刷新后重试')
+  }
+}
+
 export async function createNodeGroup(
   env: Env,
   input: { profile_id: number; name: string; position?: number; selections?: NodeSelectionInput[] },
@@ -1052,26 +1053,39 @@ export async function createNodeGroup(
       .first<{ max_pos: number }>()
     position = Number(maxRow?.max_pos ?? -1) + 1
   }
-  const res = await env.DB.prepare(
-    `INSERT INTO node_groups (profile_id, name, position, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?)`,
-  )
-    .bind(input.profile_id, input.name.trim(), position, now, now)
-    .run()
-  const id = Number(res.meta?.last_row_id ?? 0)
-
-  const statements: D1PreparedStatement[] = []
-  for (const [index, s] of (input.selections ?? []).entries()) {
-    statements.push(
-      env.DB.prepare(
-        `INSERT OR REPLACE INTO node_group_nodes (group_id, node_key, position, name_override, enabled, added_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      ).bind(id, s.node_key, s.position ?? index, s.name_override ?? null, s.enabled === false ? 0 : 1, now, now),
-    )
+  if (input.selections) await validateInitialMembers(env, input.selections)
+  // (profile_id, name) 唯一，子查询可在同一批事务中引用刚插入的分组。
+  const name = input.name.trim()
+  const statements = [
+    env.DB.prepare(
+      'INSERT INTO node_groups (profile_id, name, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+    ).bind(input.profile_id, name, position, now, now),
+  ]
+  for (const [index, member] of (input.selections ?? []).entries()) {
+    statements.push(env.DB.prepare(
+      `INSERT INTO node_group_nodes (group_id, node_key, position, name_override, enabled, added_at, updated_at)
+       VALUES ((SELECT id FROM node_groups WHERE profile_id = ? AND name = ?), ?, ?, ?, ?, ?, ?)`,
+    ).bind(input.profile_id, name, member.node_key, member.position ?? index, member.name_override ?? null,
+      member.enabled === false ? 0 : 1, now, now))
   }
   statements.push(bumpProfileRevision(env, input.profile_id, now))
-  await env.DB.batch(statements)
-  return id
+  const [created] = await saveGroupBatch(env, statements)
+  return Number(created.meta.last_row_id)
+}
+
+async function saveGroupBatch(env: Env, statements: D1PreparedStatement[]) {
+  try {
+    return await env.DB.batch(statements)
+  } catch (err) {
+    const message = err instanceof Error ? err.message : ''
+    if (/FOREIGN KEY constraint failed/i.test(message)) {
+      throw new ApiError(409, 'CONFLICT', '节点或订阅已不存在，请刷新后重试')
+    }
+    if (/UNIQUE constraint failed/i.test(message)) {
+      throw new ApiError(409, 'CONFLICT', '分组名称或成员重复')
+    }
+    throw err
+  }
 }
 
 export async function updateNodeGroup(
@@ -1107,11 +1121,12 @@ export async function updateNodeGroup(
   ]
 
   if (input.selections !== undefined) {
+    // 同批事务中的外键和唯一约束会拒绝已删除的节点或重复成员，失败时原绑定不变。
     statements.push(env.DB.prepare('DELETE FROM node_group_nodes WHERE group_id = ?').bind(id))
     for (const [index, s] of input.selections.entries()) {
       statements.push(
         env.DB.prepare(
-          `INSERT OR REPLACE INTO node_group_nodes (group_id, node_key, position, name_override, enabled, added_at, updated_at)
+          `INSERT INTO node_group_nodes (group_id, node_key, position, name_override, enabled, added_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
         ).bind(id, s.node_key, s.position ?? index, s.name_override ?? null, s.enabled === false ? 0 : 1, now, now),
       )
@@ -1122,7 +1137,7 @@ export async function updateNodeGroup(
   for (const pid of affected) {
     statements.push(bumpProfileRevision(env, pid, now))
   }
-  await env.DB.batch(statements)
+  await saveGroupBatch(env, statements)
   return { affectedProfileIds: [...affected] }
 }
 
@@ -1181,31 +1196,18 @@ export async function getSecretSetting(env: Env, ring: KeyRing, key: string): Pr
   return open(ring, row.value_enc, { table: 'settings', column: 'value_enc', key })
 }
 
-export async function setSetting(env: Env, key: string, value: string | null): Promise<void> {
-  const trimmed = value?.trim() ?? ''
-  if (!trimmed) {
-    await env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(key).run()
-    return
-  }
-  await env.DB.prepare(
-    `INSERT INTO settings (key, value, value_enc, updated_at) VALUES (?, ?, NULL, ?)
-     ON CONFLICT (key) DO UPDATE SET value = excluded.value, value_enc = NULL, updated_at = excluded.updated_at`,
-  )
-    .bind(key, trimmed, Date.now())
-    .run()
+export function settingStatement(env: Env, key: string, value: string | null, secret = false): D1PreparedStatement {
+  const trimmed = value?.trim()
+  if (!trimmed) return env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(key)
+  return env.DB.prepare(
+    `INSERT INTO settings (key, value, value_enc, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (key) DO UPDATE SET value = excluded.value, value_enc = excluded.value_enc, updated_at = excluded.updated_at`,
+  ).bind(key, secret ? null : trimmed, secret ? trimmed : null, Date.now())
 }
 
-export async function setSecretSetting(env: Env, ring: KeyRing, key: string, value: string | null): Promise<void> {
-  const trimmed = value?.trim() ?? ''
-  if (!trimmed) {
-    await env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(key).run()
-    return
-  }
-  const encrypted = await seal(ring, trimmed, { table: 'settings', column: 'value_enc', key })
-  await env.DB.prepare(
-    `INSERT INTO settings (key, value, value_enc, updated_at) VALUES (?, NULL, ?, ?)
-     ON CONFLICT (key) DO UPDATE SET value = NULL, value_enc = excluded.value_enc, updated_at = excluded.updated_at`,
-  )
-    .bind(key, encrypted, Date.now())
-    .run()
+export async function secretSettingStatement(env: Env, ring: KeyRing, key: string, value: string | null) {
+  const encrypted = value?.trim()
+    ? await seal(ring, value.trim(), { table: 'settings', column: 'value_enc', key })
+    : null
+  return settingStatement(env, key, encrypted, true)
 }

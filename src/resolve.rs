@@ -125,17 +125,36 @@ pub struct RenderStats {
     pub groups: u32,
 }
 
+fn reserved_names() -> BTreeSet<String> {
+    ["DIRECT", "direct", "REJECT", "REJECT-DROP", "PASS", "GLOBAL"]
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
+fn output_name(raw: &str, target: Target, group: bool) -> String {
+    let mut name = raw.trim().replace(['\r', '\n'], " ");
+    if matches!(target, Target::Surge | Target::Loon) {
+        name = name.replace(',', "，").replace('=', "＝");
+    } else if group && target == Target::Mihomo {
+        // MATCH 以逗号分隔字段，YAML 转义不能改变规则内部的语法。
+        name = name.replace(',', "，");
+    }
+    name
+}
+
 /// 确定性消歧：重名时追加 ` [来源]`，仍冲突再追加 ` #2` 递增。
-pub fn resolve_unique_names<'a>(
+fn resolve_unique_names<'a>(
     items: impl Iterator<Item = (&'a str, &'a str)>,
 ) -> Vec<String> {
-    let mut used: BTreeMap<String, u32> = BTreeMap::new();
+    let mut used = reserved_names();
+    used.insert("选择".into());
     let mut result = Vec::new();
     for (base, source_name) in items {
         let mut candidate = base.to_string();
         let mut suffix = 0u32;
         loop {
-            if !used.contains_key(&candidate) {
+            if !used.contains(&candidate) {
                 break;
             }
             suffix += 1;
@@ -145,7 +164,7 @@ pub fn resolve_unique_names<'a>(
                 format!("{base} [{source_name}] #{suffix}")
             };
         }
-        *used.entry(candidate.clone()).or_insert(0) += 1;
+        used.insert(candidate.clone());
         result.push(candidate);
     }
     result
@@ -200,7 +219,7 @@ pub fn plan(req: &PlanRequest) -> PlanResponse {
         } else {
             node.ir.name.clone()
         };
-        base_names.push((base, node.source_name.clone()));
+        base_names.push((output_name(&base, target, false), output_name(&node.source_name, target, false)));
     }
     let unique = resolve_unique_names(base_names.iter().map(|(b, s)| (b.as_str(), s.as_str())));
 
@@ -220,7 +239,7 @@ pub fn plan(req: &PlanRequest) -> PlanResponse {
         });
     }
 
-    let groups = resolve_groups(&req.groups, &nodes, &name_by_key, &mut warnings);
+    let groups = resolve_groups(&req.groups, &nodes, &name_by_key, target, &mut warnings);
 
     PlanResponse {
         ok: true,
@@ -235,6 +254,7 @@ fn resolve_groups(
     group_specs: &[GroupSpec],
     nodes: &[ResolvedNode],
     name_by_key: &BTreeMap<String, String>,
+    target: Target,
     warnings: &mut Vec<String>,
 ) -> Vec<ResolvedGroup> {
     if group_specs.is_empty() {
@@ -257,14 +277,15 @@ fn resolve_groups(
     let mut sorted: Vec<&GroupSpec> = group_specs.iter().collect();
     sorted.sort_by_key(|g| (g.position, g.id));
 
-    // 组名唯一化
-    let mut used: BTreeSet<String> = BTreeSet::new();
+    // 节点、分组、内置策略和顶层选择组共用名称空间。
+    let mut used = reserved_names();
+    used.extend(name_by_key.values().cloned());
     let mut resolved: Vec<ResolvedGroup> = Vec::with_capacity(sorted.len());
     for g in &sorted {
         let base = if g.name.trim().is_empty() {
             format!("分组 {}", g.id)
         } else {
-            g.name.trim().to_string()
+            output_name(&g.name, target, true)
         };
         let mut name = base.clone();
         let mut n = 1;
@@ -273,6 +294,9 @@ fn resolve_groups(
             name = format!("{base} {n}");
         }
         used.insert(name.clone());
+        if name != g.name {
+            warnings.push(format!("分组「{}」已输出为「{name}」", g.name));
+        }
 
         let mut proxies: Vec<String> = Vec::new();
         let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -369,6 +393,30 @@ mod tests {
         let p = plan(&req);
         assert_eq!(p.nodes[0].name, "节点");
         assert_eq!(p.nodes[1].name, "节点 [源A]");
+    }
+
+    #[test]
+    fn nodes_groups_and_builtins_have_unique_names() {
+        let mut req = PlanRequest::default();
+        for (i, key) in ["Room", "DIRECT", "direct", "选择", "节点选择"].iter().enumerate() {
+            req.nodes.push(node(key, key, "trojan"));
+            req.selections.push(sel(key, i as i32));
+            req.groups.push(GroupSpec {
+                id: i as i64,
+                name: key.to_string(),
+                members: vec![key.to_string()],
+                ..Default::default()
+            });
+        }
+        let result = plan(&req);
+        let mut used = reserved_names();
+        for n in &result.nodes {
+            assert!(used.insert(n.name.clone()));
+        }
+        for g in &result.groups {
+            assert!(used.insert(g.name.clone()));
+            assert!(!g.proxies.contains(&g.name));
+        }
     }
 
     #[test]

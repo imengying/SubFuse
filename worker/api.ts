@@ -15,7 +15,7 @@ import {
   SETTING_TURNSTILE_ENABLED,
   SETTING_TURNSTILE_SITE_KEY,
   SETTING_TURNSTILE_SECRET_KEY,
-  turnstileGate,
+  validateTurnstile,
   turnstileSiteKey,
 } from './turnstile'
 import { refreshAllSources, refreshOneSource } from './cron'
@@ -35,8 +35,8 @@ import {
   getProfile,
   resolveAppName,
   SETTING_SITE_NAME,
-  setSetting,
-  setSecretSetting,
+  settingStatement,
+  secretSettingStatement,
   getSource,
   listNodeGroups,
   listNodes,
@@ -144,7 +144,10 @@ async function isAuthenticated(request: Request, env: Env): Promise<boolean> {
 
 async function getSettings(env: Env): Promise<Response> {
   const [siteName, turnstile] = await Promise.all([resolveAppName(env), readTurnstileSettings(env)])
+  const warning = validateTurnstile(turnstile)
   return json({
+    turnstile_state: warning ? 'broken' : turnstile.enabled ? 'required' : 'disabled',
+    turnstile_warning: warning,
     site_name: siteName,
     turnstile: {
       enabled: turnstile.enabled,
@@ -166,36 +169,33 @@ interface SettingsBody {
 
 async function putSettings(request: Request, env: Env): Promise<Response> {
   const body = await readJson<SettingsBody>(request)
-  const ring = parseMasterKeys(env.MASTER_KEY)
-
+  const statements: D1PreparedStatement[] = []
   if (body.site_name !== undefined) {
-    await setSetting(env, SETTING_SITE_NAME, String(body.site_name ?? ''))
+    statements.push(settingStatement(env, SETTING_SITE_NAME, String(body.site_name ?? '')))
   }
 
   const t = body.turnstile
   if (t) {
-    if (t.enabled !== undefined) {
-      await setSetting(env, SETTING_TURNSTILE_ENABLED, t.enabled ? '1' : null)
-    }
-    if (t.site_key !== undefined) {
-      await setSetting(env, SETTING_TURNSTILE_SITE_KEY, String(t.site_key ?? ''))
-    }
-    if (t.clear_secret) {
-      await setSecretSetting(env, ring, SETTING_TURNSTILE_SECRET_KEY, null)
-    } else if (t.secret_key !== undefined && String(t.secret_key).trim()) {
-      if (ring.keys.length === 0) throw new ApiError(503, 'CONFIGURATION_ERROR', 'MASTER_KEY 未配置，无法保存私钥')
-      await setSecretSetting(env, ring, SETTING_TURNSTILE_SECRET_KEY, String(t.secret_key))
+    const current = await readTurnstileSettings(env)
+    const enabled = t.enabled ?? current.enabled
+    const siteKey = t.site_key === undefined ? current.siteKey : String(t.site_key ?? '').trim()
+    const newSecret = String(t.secret_key ?? '').trim()
+    const warning = validateTurnstile({
+      enabled, siteKey, hasSecret: !t.clear_secret && (Boolean(newSecret) || current.hasSecret),
+    })
+    if (warning) throw new ApiError(400, 'BAD_REQUEST', warning)
+    statements.push(
+      settingStatement(env, SETTING_TURNSTILE_ENABLED, enabled ? '1' : null),
+      settingStatement(env, SETTING_TURNSTILE_SITE_KEY, siteKey),
+    )
+    if (t.clear_secret || newSecret) {
+      const ring = parseMasterKeys(env.MASTER_KEY)
+      if (!t.clear_secret && !ring.keys.length) throw new ApiError(503, 'CONFIGURATION_ERROR', 'MASTER_KEY 未配置，无法保存私钥')
+      statements.push(await secretSettingStatement(env, ring, SETTING_TURNSTILE_SECRET_KEY, t.clear_secret ? null : newSecret))
     }
   }
-
-  const gate = await turnstileGate(env)
-  const settings = await getSettings(env)
-  const payload = (await settings.json()) as Record<string, unknown>
-  return json({
-    ...payload,
-    turnstile_state: gate.state,
-    turnstile_warning: gate.state === 'broken' ? gate.message : null,
-  })
+  if (statements.length) await env.DB.batch(statements)
+  return getSettings(env)
 }
 
 async function getState(env: Env, request: Request): Promise<Response> {
@@ -224,19 +224,42 @@ function redactSource(row: SourceRow): Record<string, unknown> {
   return { ...rest, has_url: Boolean(url_enc) }
 }
 
-async function postSource(request: Request, env: Env): Promise<Response> {
-  const body = await readJson<{ name?: string; kind?: string; url?: string; enabled?: boolean; fetch_interval_minutes?: number }>(request)
-  const name = String(body.name ?? '').trim()
+interface SourceBody {
+  name?: string
+  kind?: string
+  url?: string
+  enabled?: boolean
+  fetch_interval_minutes?: number
+  user_agent?: string | null
+  sort_order?: number
+}
+
+function sourceInput(body: SourceBody, existing?: SourceRow) {
+  const name = String(body.name ?? existing?.name ?? '').trim()
   if (!name) throw new ApiError(400, 'BAD_REQUEST', '名称不能为空')
-  const kind = body.kind === 'manual' ? 'manual' : 'remote'
-  if (kind === 'remote') {
-    const url = String(body.url ?? '').trim()
-    const check = validatePublicHttpUrl(url)
+  const kind: SourceRow['kind'] = existing?.kind ?? (body.kind === 'manual' ? 'manual' : 'remote')
+  const url = kind === 'remote' ? String(body.url ?? '').trim() : undefined
+  if (kind === 'remote' && (url || !existing)) {
+    const check = validatePublicHttpUrl(url ?? '')
     if (!check.ok) throw new ApiError(400, 'BAD_URL', check.reason)
   }
+  const interval = body.fetch_interval_minutes
+  if (interval !== undefined && (!Number.isInteger(interval) || interval < 1 || interval > 10080)) {
+    throw new ApiError(400, 'BAD_REQUEST', '刷新间隔必须为 1–10080 的整数分钟')
+  }
+  const ua = body.user_agent === undefined ? undefined : String(body.user_agent ?? '').trim() || null
+  if (ua && /[\r\n]/.test(ua)) throw new ApiError(400, 'BAD_REQUEST', 'User-Agent 不能包含换行')
+  return {
+    name, kind, url, enabled: body.enabled ?? (existing?.enabled !== 0),
+    fetch_interval_minutes: interval, user_agent: ua, sort_order: body.sort_order,
+  }
+}
+
+async function postSource(request: Request, env: Env): Promise<Response> {
+  const input = sourceInput(await readJson<SourceBody>(request))
   const ring = parseMasterKeys(env.MASTER_KEY)
-  if (ring.keys.length === 0) throw new ApiError(503, 'CONFIGURATION_ERROR', 'MASTER_KEY 未配置')
-  const id = await createSource(env, ring, { name, kind, url: body.url, enabled: body.enabled, fetch_interval_minutes: body.fetch_interval_minutes })
+  if (!ring.keys.length) throw new ApiError(503, 'CONFIGURATION_ERROR', 'MASTER_KEY 未配置')
+  const id = await createSource(env, ring, input)
   return json({ ok: true, id }, 201)
 }
 
@@ -245,20 +268,9 @@ async function putSource(request: Request, env: Env, path: string): Promise<Resp
   if (!Number.isFinite(id)) throw new ApiError(400, 'BAD_REQUEST', '无效的源 ID')
   const existing = await getSource(env, id)
   if (!existing) throw new ApiError(404, 'NOT_FOUND', '源不存在')
-  const body = await readJson<{ name?: string; kind?: string; url?: string; enabled?: boolean; fetch_interval_minutes?: number; user_agent?: string; sort_order?: number }>(request)
-  if (body.url) {
-    const check = validatePublicHttpUrl(body.url)
-    if (!check.ok) throw new ApiError(400, 'BAD_URL', check.reason)
-  }
-  await updateSource(env, parseMasterKeys(env.MASTER_KEY), id, {
-    name: body.name ?? existing.name,
-    kind: existing.kind,
-    url: existing.kind === 'remote' ? body.url : undefined,
-    enabled: body.enabled,
-    fetch_interval_minutes: body.fetch_interval_minutes,
-    user_agent: body.user_agent,
-    sort_order: body.sort_order,
-  })
+  const input = sourceInput(await readJson<SourceBody>(request), existing)
+  const ids = await updateSource(env, parseMasterKeys(env.MASTER_KEY), existing, input)
+  await pregenerateProfiles(env, ids)
   return json({ ok: true })
 }
 
@@ -358,12 +370,16 @@ const EDIT_PATCH_FIELDS = [
   'password',
   'username',
   'cipher',
+  'private_key',
+  'public_key',
+  'preshared_key',
+  'local_address_v4',
+  'local_address_v6',
   'flow',
   'encryption',
   'obfs',
   'obfs_password',
   'plugin',
-  'clear_credentials',
   'tls',
   'sni',
   'alpn',
@@ -397,24 +413,45 @@ async function getNodes(_request: Request, env: Env, url: URL): Promise<Response
 }
 
 async function importNodes(request: Request, env: Env): Promise<Response> {
-  const body = await readJson<{ source_id?: number; source_name?: string; content?: string }>(request)
+  const body = await readJson<{
+    source_id?: number
+    source_name?: string
+    content?: string
+    enabled?: boolean
+    replace_same_name?: boolean
+  }>(request)
   const content = String(body.content ?? '')
   if (!content.trim()) throw new ApiError(400, 'BAD_REQUEST', '内容不能为空')
   const ring = parseMasterKeys(env.MASTER_KEY)
+  if (!ring.keys.length) throw new ApiError(503, 'CONFIGURATION_ERROR', 'MASTER_KEY 未配置')
+
+  function parse(sourceId: number) {
+    const parsed = wasmParseSources({
+      sources: [{ source_id: sourceId, name: 'manual', kind: 'manual', format_hint: null, content }],
+    })
+    const result = parsed.results?.[0]
+    if (!parsed.ok || !result?.nodes.length) {
+      throw new ApiError(400, 'PARSE_FAILED', '未识别到有效节点，请检查分享链接、Base64 或 YAML 格式')
+    }
+    return result
+  }
+
   let sourceId = body.source_id
+  let mode: 'merge' | 'merge_by_name' = 'merge'
   if (!sourceId) {
+    parse(0) // 先验证，创建成功后使用实际源 ID 生成节点主键。
     const name = String(body.source_name ?? '').trim() || `手工源 ${new Date().toISOString().slice(5, 16).replace('T', ' ')}`
-    sourceId = await createSource(env, ring, { name, kind: 'manual' })
+    sourceId = await createSource(env, ring, { name, kind: 'manual', enabled: body.enabled })
   } else {
     const source = await getSource(env, sourceId)
     if (!source) throw new ApiError(404, 'NOT_FOUND', '源不存在')
+    if (body.replace_same_name === true) {
+      if (source.kind !== 'manual') throw new ApiError(400, 'BAD_REQUEST', '仅手工源支持按名称替换')
+      mode = 'merge_by_name'
+    }
   }
-  const parsed = wasmParseSources({
-    sources: [{ source_id: sourceId, name: 'manual', kind: 'manual', format_hint: null, content }],
-  })
-  if (!parsed.ok) throw new ApiError(500, 'PARSE_FAILED', parsed.error?.message ?? '解析失败')
-  const result = parsed.results[0]
-  const stats = await refreshSourceNodes(env, ring, sourceId, result.nodes as never[], result.warnings, 'merge')
+  const result = parse(sourceId)
+  const stats = await refreshSourceNodes(env, ring, sourceId, result.nodes, result.warnings, mode)
   await pregenerateProfiles(env, stats.affectedProfileIds)
   return json({ ok: true, source_id: sourceId, stats, warnings: result.warnings, parsed: result.stats })
 }
@@ -431,18 +468,19 @@ async function getNodeGroupsApi(env: Env, url: URL): Promise<Response> {
 }
 
 function parseSelections(raw: unknown): NodeSelectionInput[] | undefined {
-  if (!Array.isArray(raw)) return undefined
-  return raw
-    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
-    .map((item, index) => ({
-      node_key: String(item.node_key ?? '').trim(),
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw)) throw new ApiError(400, 'BAD_REQUEST', '分组成员必须是数组')
+  return raw.map((item, index) => {
+    if (typeof item?.node_key !== 'string' || !item.node_key.trim()) {
+      throw new ApiError(400, 'BAD_REQUEST', `第 ${index + 1} 个分组成员缺少节点标识`)
+    }
+    return {
+      node_key: item.node_key.trim(),
       position: typeof item.position === 'number' ? item.position : index,
-      name_override: item.name_override === undefined || item.name_override === null
-        ? null
-        : String(item.name_override).trim() || null,
+      name_override: String(item.name_override ?? '').trim() || null,
       enabled: item.enabled === undefined ? true : Boolean(item.enabled),
-    }))
-    .filter((item) => item.node_key.length > 0)
+    }
+  })
 }
 
 async function postNodeGroupApi(request: Request, env: Env): Promise<Response> {
@@ -513,7 +551,13 @@ async function reorderNodeGroupsApi(request: Request, env: Env): Promise<Respons
   const profile = await getProfile(env, profileId)
   if (!profile) throw new ApiError(404, 'NOT_FOUND', '订阅不存在')
   if (!Array.isArray(body.group_ids)) throw new ApiError(400, 'BAD_REQUEST', '缺少 group_ids')
-  const groupIds = body.group_ids.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0)
+  const groupIds = body.group_ids.map(Number)
+  const ids = new Set(groupIds)
+  const { results } = await env.DB.prepare('SELECT id FROM node_groups WHERE profile_id = ?')
+    .bind(profileId).all<{ id: number }>()
+  if (groupIds.length !== results.length || ids.size !== results.length || results.some((g) => !ids.has(g.id))) {
+    throw new ApiError(409, 'CONFLICT', '分组列表不匹配，请刷新后重新排序')
+  }
   await reorderNodeGroups(env, profileId, groupIds)
   await pregenerateProfiles(env, [profileId])
   return json({ ok: true })
@@ -581,7 +625,9 @@ async function resetToken(env: Env, path: string): Promise<Response> {
 
 async function postImpact(request: Request, env: Env, execute: boolean): Promise<Response> {
   const body = await readJson<CleanupRequest>(request)
-  if (!body.action) throw new ApiError(400, 'BAD_REQUEST', '缺少 action')
+  if (!['delete', 'disable', 'purge_stale', 'source_disable', 'source_delete'].includes(body.action)) {
+    throw new ApiError(400, 'BAD_REQUEST', '无效的清理操作')
+  }
   if (execute) {
     const result = await executeCleanup(env, body)
     await pregenerateProfiles(env, result.affected_profile_ids)

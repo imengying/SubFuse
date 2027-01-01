@@ -29,7 +29,7 @@ CREATE TABLE sources (
   url_enc              TEXT,                       -- remote：加密的上游 URL；manual：NULL
   enabled              INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
   sort_order           INTEGER NOT NULL DEFAULT 0,
-  fetch_interval_minutes INTEGER NOT NULL DEFAULT 720,
+  fetch_interval_minutes INTEGER NOT NULL DEFAULT 720 CHECK (fetch_interval_minutes BETWEEN 1 AND 10080),
   user_agent           TEXT,
   last_refresh_at      INTEGER,
   last_success_at      INTEGER,

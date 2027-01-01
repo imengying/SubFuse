@@ -18,17 +18,16 @@ const TARGETS = [
 export interface PreviewState {
   profileId: number | null
   target: string
-  result: PreviewResult | null
-  error: string | null
-  loading: boolean
 }
 
 export function renderPreview(
   api: ApiClient,
   state: AppState,
-  view: PreviewState,
+  selection: PreviewState,
   navigate?: (page: string) => void,
 ): HTMLElement {
+  // 只持久化选择。每次挂载重新读取，旧页的异步响应只能更新旧页。
+  const view = { ...selection, result: null as PreviewResult | null, error: null as string | null, loading: false }
   const hasProfiles = state.profiles.length > 0
   if (hasProfiles && !state.profiles.some((p) => p.id === view.profileId)) {
     view.profileId = state.profiles[0].id
@@ -37,6 +36,7 @@ export function renderPreview(
     view.profileId = null
   }
 
+  selection.profileId = view.profileId
   const bodyHost = el('div', { class: 'stack preview-body' })
   // 持久复用的结果区元素：切换客户端时只更新文本与徽标，避免销毁 <pre> 引起屏闪与高度塌陷
   let mountedResultRoot: HTMLElement | null = null
@@ -47,6 +47,7 @@ export function renderPreview(
 
   const syncBusyVisual = (busy: boolean) => {
     bodyHost.classList.toggle('is-refreshing', busy && mountedResultRoot !== null)
+    for (const btn of bodyHost.querySelectorAll('button')) btn.disabled = busy || !view.result?.stats.nodes
     refreshButton.disabled = !hasProfiles || busy
     refreshButton.setAttribute('aria-busy', busy ? 'true' : 'false')
     const labelSpan = refreshButton.querySelector('span')
@@ -147,6 +148,10 @@ export function renderPreview(
       )
 
       const notices: HTMLElement[] = []
+      if (!view.result.stats.nodes) {
+        for (const btn of bodyHost.querySelectorAll('button')) btn.disabled = true
+        notices.push(el('div', { class: 'note note-warning', text: '当前格式没有可用节点，直链不会下发空配置。请更换客户端或调整节点分组。' }))
+      }
       if (view.result.filtered.length > 0) {
         notices.push(
           el(
@@ -224,7 +229,7 @@ export function renderPreview(
   ) as HTMLSelectElement
   profileSelect.value = view.profileId !== null ? String(view.profileId) : ''
   profileSelect.addEventListener('change', () => {
-    view.profileId = profileSelect.value ? Number(profileSelect.value) : null
+    selection.profileId = view.profileId = profileSelect.value ? Number(profileSelect.value) : null
     void runPreview()
   })
 
@@ -233,7 +238,7 @@ export function renderPreview(
     view.target,
     (value) => {
       if (view.target === value) return
-      view.target = value
+      selection.target = view.target = value
       if (hasProfiles) void runPreview()
     },
     '目标客户端',
@@ -256,10 +261,8 @@ export function renderPreview(
     refreshButton,
   )
 
-  renderBody()
-  if (hasProfiles && !view.loading && !view.result && !view.error && view.profileId !== null) {
-    queueMicrotask(() => void runPreview())
-  }
+  if (hasProfiles) void runPreview()
+  else renderBody()
 
   return el(
     'div',

@@ -18,6 +18,7 @@ import type { AppState, NodeGroupBundle, NodeItem } from '../types'
 export interface NodeGroupsViewState {
   profileId: number | 'all'
   expandedGroups: Set<number>
+  pending: Set<Promise<void>>
 }
 
 interface BindingMeta {
@@ -48,7 +49,9 @@ export function renderNodeGroups(
   }))
   let reordering = false
 
-  const activePool = nodes.filter((n) => n.status === 'active')
+  const enabledSources = new Map(state.sources.filter((s) => s.enabled).map((s) => [s.id, s.name]))
+  const activePool = nodes.filter((n) => n.status === 'active' && enabledSources.has(n.source_id))
+  const activeKeys = new Set(activePool.map((n) => n.node_key))
   const nodeByKey = new Map(nodes.map((n) => [n.node_key, n]))
   const nodeName = (key: string): string => {
     const n = nodeByKey.get(key)
@@ -57,6 +60,13 @@ export function renderNodeGroups(
 
   const listHost = el('div', { class: 'stack' })
   const toolbarCount = el('span', { class: 'muted text-2xs' })
+
+  function trackSave(job: Promise<void>) {
+    view.pending.add(job)
+    void job.finally(() => {
+      view.pending.delete(job)
+    })
+  }
 
   const openGroupEditor = (group: NodeGroupBundle | null) => {
     if (!hasProfiles) {
@@ -97,11 +107,11 @@ export function renderNodeGroups(
             const profileId = Number(profileSelect.value)
             if (!profileId) {
               errorHost.append(note('请选择所属订阅', 'danger', { alert: true }))
-              throw new Error('validation')
+              return false
             }
             if (!name) {
               errorHost.append(note('分组名称不能为空', 'danger', { alert: true }))
-              throw new Error('validation')
+              return false
             }
             try {
               if (group) {
@@ -115,11 +125,12 @@ export function renderNodeGroups(
                 if (res?.id) view.expandedGroups.add(res.id)
                 toast('分组已创建', 'success')
               }
+              if (view.profileId !== 'all') view.profileId = profileId
               await reload()
             } catch (err) {
               const message = apiErrorMessage(err)
               errorHost.append(note(message, 'danger', { alert: true }))
-              throw new Error(message)
+              return false
             }
           },
         },
@@ -138,12 +149,17 @@ export function renderNodeGroups(
     const summaryHost = el('div', { class: 'group-head-row' })
     const bodyHost = el('div')
 
-    let bindings = new Map<string, BindingMeta>(
+    const readBindings = () => new Map<string, BindingMeta>(
       group.nodes.map((row) => [
         row.node_key,
         { position: row.position, name_override: row.name_override, enabled: row.enabled !== 0 },
       ]),
     )
+    let bindings = readBindings()
+    let cleared: Map<string, BindingMeta> | null = null
+    let sourceFilter = 'all'
+    let dirty = false
+    let saved = false
     let expanded = view.expandedGroups.has(group.id)
     let search = ''
     let visible = PICKER_PAGE
@@ -155,10 +171,13 @@ export function renderNodeGroups(
     let boundChipsHost: HTMLElement | null = null
     let bulkMetaEl: HTMLElement | null = null
     let bindAllBtn: HTMLButtonElement | null = null
+    let invertBtn: HTMLButtonElement | null = null
     let clearBtn: HTMLButtonElement | null = null
+    let undoBtn: HTMLButtonElement | null = null
     let pickerHost: HTMLElement | null = null
     let moreHost: HTMLElement | null = null
     let errorSlot: HTMLElement | null = null
+    const pickerFields = new Map<string, { checkbox: HTMLInputElement; override: HTMLInputElement }>()
     const sortableHandles: { destroy(): void }[] = []
 
     const disposeSortables = (): void => {
@@ -166,84 +185,82 @@ export function renderNodeGroups(
       sortableHandles.length = 0
     }
 
+    const outputCount = () => [...bindings].filter(([key, b]) => b.enabled && activeKeys.has(key)).length
+
     const summaryCountText = (): string => {
-      const bound = bindings.size
-      const enabledCount = [...bindings.values()].filter((b) => b.enabled).length
-      if (bound === 0) return '未绑节点'
-      return bound === enabledCount ? `${bound} 节点` : `${enabledCount}/${bound} 启用`
+      if (!bindings.size) return '未绑节点'
+      const count = outputCount()
+      return count === bindings.size ? `${count} 节点` : `${count}/${bindings.size} 可用`
     }
 
     const detailSummaryText = (): string => {
-      const bound = bindings.size
-      const enabledCount = [...bindings.values()].filter((b) => b.enabled).length
       if (saving) return '保存中…'
-      if (bound === 0) return `未绑定节点（节点池共 ${activePool.length} 个可用）`
-      return bound === enabledCount
-        ? `${bound} / ${activePool.length} 个节点参与输出`
-        : `${bound} 个已绑定，其中 ${enabledCount} 个参与输出`
+      if (saveError) return '保存失败，已恢复上次保存的状态'
+      const detail = bindings.size
+        ? `已绑定 ${bindings.size} 个，${outputCount()} 个参与输出`
+        : `未绑定节点（共 ${activePool.length} 个可用）`
+      return saved ? `已保存 · ${detail}` : detail
     }
 
-    const syncGroupNodesCache = (): void => {
-      group.nodes = [...bindings.entries()]
-        .sort((a, b) => a[1].position - b[1].position || a[0].localeCompare(b[0]))
-        .map(([node_key, meta], index) => ({
-          group_id: group.id,
-          node_key,
-          position: index,
-          name_override: meta.name_override,
-          enabled: meta.enabled ? 1 : 0,
-        }))
-    }
-
-    const saveBindings = async (): Promise<void> => {
-      if (saving) return
+    // 同一分组只在上一次写入完成后提交最新快照，响应不能覆盖保存期间的新操作。
+    const flush = async (): Promise<void> => {
       saving = true
       saveError = null
-      updateBodyParts()
       try {
-        const selections = [...bindings.entries()]
-          .sort((a, b) => a[1].position - b[1].position || a[0].localeCompare(b[0]))
-          .map(([node_key, meta], index) => ({
-            node_key,
-            position: index,
-            name_override: meta.name_override,
-            enabled: meta.enabled,
-          }))
-        await api.put(`/api/node-groups/${group.id}`, { selections })
-        syncGroupNodesCache()
-        renderHead()
-        await syncSilent()
+        while (dirty) {
+          dirty = false
+          const selections = [...bindings.entries()]
+            .sort((a, b) => a[1].position - b[1].position)
+            .map(([node_key, meta], position) => ({
+              node_key, position, name_override: meta.name_override, enabled: meta.enabled,
+            }))
+          await api.put(`/api/node-groups/${group.id}`, { selections })
+          group.nodes = selections.map((m) => ({ ...m, group_id: group.id, enabled: m.enabled ? 1 : 0 }))
+          saved = true
+          if (!dirty) await syncSilent()
+        }
       } catch (err) {
+        dirty = false
+        bindings = readBindings()
+        if (bindings.size) cleared = null
         saveError = apiErrorMessage(err)
-        toast(saveError, 'danger')
+        toast(`分组保存失败，${saveError}`, 'danger')
+        await syncSilent()
       } finally {
         saving = false
         renderHead()
-        updateBodyParts()
+        updateBodyParts(false)
       }
+    }
+
+    const saveBindings = (): void => {
+      dirty = true
+      if (!saving) trackSave(flush())
+      updateBodyParts(false)
     }
 
     const bind = (key: string): void => {
       if (bindings.has(key)) return
       const nextPos = Math.max(-1, ...[...bindings.values()].map((b) => b.position)) + 1
       bindings.set(key, { position: nextPos, name_override: null, enabled: true })
-      void saveBindings()
+      saveBindings()
     }
 
     const unbind = (key: string): void => {
       if (!bindings.delete(key)) return
-      void saveBindings()
+      saveBindings()
     }
 
     const filteredPool = (): NodeItem[] =>
       activePool.filter((n) => {
+        if (sourceFilter !== 'all' && String(n.source_id) !== sourceFilter) return false
         if (!search) return true
         const needle = search.toLowerCase()
         const haystack = `${n.display_name ?? ''} ${n.name} ${n.server} ${n.protocol}`.toLowerCase()
         return haystack.includes(needle)
       })
 
-    const updateBodyParts = (): void => {
+    const updateBodyParts = (rebuildPicker = true): void => {
       if (!mountedBody || !boundChipsHost || !pickerHost || !moreHost || !errorSlot) return
       const prevScroll = pickerHost.scrollTop
       disposeSortables()
@@ -264,6 +281,7 @@ export function renderNodeGroups(
         if (ordered.length > 1) {
           chip.append(el('span', { class: 'chip-grip', text: '⋮⋮', attrs: { 'aria-hidden': 'true' } }))
         }
+        if (!activeKeys.has(key)) chip.append(el('span', { class: 'chip-off-tag', text: '不可用' }))
         if (!meta.enabled) chip.append(el('span', { class: 'chip-off-tag', text: '已停用' }))
         chip.append(el('span', { class: meta.enabled ? undefined : 'pn-disabled-name', text: label }))
 
@@ -276,7 +294,7 @@ export function renderNodeGroups(
           const tmp = current.position
           current.position = other.position
           other.position = tmp
-          void saveBindings()
+          saveBindings()
         }
         if (ordered.length > 1) {
           chip.append(
@@ -305,7 +323,7 @@ export function renderNodeGroups(
                 const current = bindings.get(key)
                 if (!current) return
                 current.enabled = !current.enabled
-                void saveBindings()
+                saveBindings()
               },
             },
           }),
@@ -331,17 +349,39 @@ export function renderNodeGroups(
               const current = bindings.get(nodeKey)
               if (current) current.position = position
             })
-            void saveBindings()
+            saveBindings()
           },
         })
         sortableHandles.push(handle)
       }
 
       if (bulkMetaEl) bulkMetaEl.textContent = detailSummaryText()
-      if (bindAllBtn) bindAllBtn.disabled = saving || activePool.length === 0
+      if (bindings.size && !saving) cleared = null
       if (clearBtn) clearBtn.disabled = saving || bindings.size === 0
+      if (undoBtn) undoBtn.style.display = cleared && !bindings.size && !saving ? '' : 'none'
 
       const rows = filteredPool()
+      if (bindAllBtn) {
+        bindAllBtn.textContent = search || sourceFilter !== 'all' ? `全选结果（${rows.length}）` : '绑定全部可用节点'
+        bindAllBtn.disabled = rows.every((n) => bindings.has(n.node_key))
+      }
+      if (invertBtn) invertBtn.disabled = !rows.length
+      if (saveError) errorSlot.replaceChildren(note(saveError, 'danger', { alert: true }))
+      else errorSlot.replaceChildren()
+
+      // 保存和回滚只同步控件状态，不替换正在聚焦或点击的节点行。
+      if (!rebuildPicker) {
+        for (const [key, { checkbox, override }] of pickerFields) {
+          const bound = bindings.get(key)
+          checkbox.checked = !!bound
+          override.disabled = !bound
+          override.placeholder = bound ? '组内覆盖名' : '勾选后可改名'
+          if (saveError || document.activeElement !== override) override.value = bound?.name_override ?? ''
+          override.parentElement?.classList.toggle('pn-row-off', Boolean(bound && !bound.enabled))
+        }
+        return
+      }
+      pickerFields.clear()
       const pickerNodes: Node[] = []
       if (rows.length === 0) {
         pickerNodes.push(
@@ -365,15 +405,17 @@ export function renderNodeGroups(
           attrs: {
             type: 'text',
             'aria-label': `${node.display_name ?? node.name} 覆盖名`,
-            placeholder: '覆盖名',
+            placeholder: bound ? '组内覆盖名' : '勾选后可改名',
+            disabled: !bound,
           },
         }) as HTMLInputElement
+        pickerFields.set(node.node_key, { checkbox, override: overrideInput })
         overrideInput.value = bound?.name_override ?? ''
         overrideInput.addEventListener('change', () => {
           const current = bindings.get(node.node_key)
           if (!current) return
           current.name_override = overrideInput.value.trim() || null
-          void saveBindings()
+          saveBindings()
         })
         pickerNodes.push(
           el(
@@ -385,6 +427,7 @@ export function renderNodeGroups(
               checkbox,
               el('span', { class: 'pn-name', text: node.display_name ?? node.name }),
               protocolBadge(node.protocol),
+              el('span', { class: 'pn-source muted text-2xs', text: enabledSources.get(node.source_id) }),
             ),
             overrideInput,
           ),
@@ -416,9 +459,6 @@ export function renderNodeGroups(
       } else {
         moreHost.replaceChildren()
       }
-
-      if (saveError) errorSlot.replaceChildren(note(saveError, 'danger', { alert: true }))
-      else errorSlot.replaceChildren()
     }
 
     const mountOrUnmountBody = (): void => {
@@ -428,8 +468,11 @@ export function renderNodeGroups(
         boundChipsHost = null
         bulkMetaEl = null
         bindAllBtn = null
+        invertBtn = null
         clearBtn = null
+        undoBtn = null
         pickerHost = null
+        pickerFields.clear()
         moreHost = null
         errorSlot = null
         bodyHost.replaceChildren()
@@ -437,36 +480,51 @@ export function renderNodeGroups(
       }
       if (!mountedBody) {
         boundChipsHost = el('div', { class: 'chip-list' })
-        bulkMetaEl = el('span', { class: 'muted text-2xs' })
-        bindAllBtn = el('button', {
-          class: 'btn btn-sm',
-          text: '绑定全部可用节点',
-          attrs: { type: 'button' },
-          on: {
-            click: () => {
-              let next = Math.max(-1, ...[...bindings.values()].map((b) => b.position)) + 1
-              for (const n of activePool) {
-                if (!bindings.has(n.node_key)) {
-                  bindings.set(n.node_key, { position: next++, name_override: null, enabled: true })
-                }
-              }
-              void saveBindings()
-            },
+        bulkMetaEl = el('span', { class: 'muted text-2xs', attrs: { role: 'status' } })
+        const changeSelection = (invert: boolean) => {
+          let next = Math.max(-1, ...[...bindings.values()].map((b) => b.position)) + 1
+          for (const n of filteredPool()) {
+            if (!bindings.has(n.node_key)) {
+              bindings.set(n.node_key, { position: next++, name_override: null, enabled: true })
+            } else if (invert) bindings.delete(n.node_key)
+          }
+          saveBindings()
+        }
+        bindAllBtn = button({ label: '绑定全部可用节点', size: 'sm', onClick: () => changeSelection(false) })
+        invertBtn = button({ label: '反选结果', size: 'sm', onClick: () => changeSelection(true) })
+        clearBtn = button({
+          label: '清空分组', size: 'sm',
+          onClick: async () => {
+            const ok = await confirmDialog({
+              title: `清空「${group.name}」？`,
+              description: `将移除全部 ${bindings.size} 处绑定及组内覆盖名，节点池保留。`,
+              confirmLabel: '确认清空', danger: true,
+            })
+            if (!ok) return
+            cleared = bindings
+            bindings = new Map()
+            saveBindings()
           },
-        }) as HTMLButtonElement
-        clearBtn = el('button', {
-          class: 'btn btn-sm',
-          text: '清空分组',
-          attrs: { type: 'button' },
-          on: {
-            click: () => {
-              bindings = new Map()
-              void saveBindings()
-            },
+        })
+        undoBtn = button({
+          label: '撤销清空', size: 'sm',
+          onClick: () => {
+            if (!cleared || saving) return
+            bindings = cleared
+            saveBindings()
           },
-        }) as HTMLButtonElement
-        const bulk = el('div', { class: 'row-wrap' }, bindAllBtn, clearBtn, el('span', { class: 'spacer' }), bulkMetaEl)
-
+        })
+        const bulk = el('div', { class: 'row-wrap' }, bindAllBtn, invertBtn, clearBtn, undoBtn, el('span', { class: 'spacer' }), bulkMetaEl)
+        const sources = el('select', { class: 'select', attrs: { 'aria-label': '按来源筛选节点' } },
+          el('option', { text: '全部来源', attrs: { value: 'all' } }),
+          ...[...enabledSources].map(([id, name]) => el('option', { text: name, attrs: { value: id } })),
+        )
+        sources.value = sourceFilter
+        sources.addEventListener('change', () => {
+          sourceFilter = sources.value
+          visible = PICKER_PAGE
+          updateBodyParts()
+        })
         const searchInput = textInput(search, '搜索节点名 / 服务器 / 协议')
         searchInput.addEventListener('input', () => {
           search = searchInput.value.trim()
@@ -484,8 +542,8 @@ export function renderNodeGroups(
           { class: 'profile-nodes-body', attrs: { id: bodyId } },
           el('div', { class: 'label-text', text: '已绑定节点' }),
           boundChipsHost,
+          el('div', { class: 'toolbar' }, searchBox, sources),
           bulk,
-          searchBox,
           pickerHost,
           moreHost,
           errorSlot,
@@ -505,8 +563,13 @@ export function renderNodeGroups(
 
     const moveGroup = async (delta: number): Promise<void> => {
       const targetIdx = indexInProfile + delta
+      if (view.pending.size) {
+        toast('正在保存，请稍后再排序', 'warning')
+        return
+      }
       if (reordering || targetIdx < 0 || targetIdx >= siblings.length) return
       reordering = true
+      listHost.inert = true
       const reorderedIds = siblings.map((g) => g.id)
       const [moved] = reorderedIds.splice(indexInProfile, 1)
       reorderedIds.splice(targetIdx, 0, moved)
@@ -521,17 +584,18 @@ export function renderNodeGroups(
             ? { ...g, position: posById.get(g.id)! }
             : g,
         )
-        renderGroupsList()
         await syncSilent()
       } catch (err) {
         toast(apiErrorMessage(err), 'danger')
       } finally {
         reordering = false
+        listHost.inert = false
+        renderGroupsList()
       }
     }
 
     const renderHead = (): void => {
-      const activeCount = [...bindings.values()].filter((b) => b.enabled).length
+      const activeCount = outputCount()
       const summaryTrigger = el(
         'div',
         {
@@ -574,7 +638,7 @@ export function renderNodeGroups(
                   'aria-label': `上移分组 ${group.name}`,
                   disabled: indexInProfile === 0 || reordering,
                 },
-                on: { click: () => void moveGroup(-1) },
+                on: { click: () => trackSave(moveGroup(-1)) },
               },
               icon(ICONS.arrowUp, 15),
             )
@@ -590,7 +654,7 @@ export function renderNodeGroups(
                   'aria-label': `下移分组 ${group.name}`,
                   disabled: indexInProfile === siblings.length - 1 || reordering,
                 },
-                on: { click: () => void moveGroup(1) },
+                on: { click: () => trackSave(moveGroup(1)) },
               },
               icon(ICONS.arrowDown, 15),
             )

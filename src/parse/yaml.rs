@@ -831,7 +831,7 @@ pub fn parse_clash_yaml(content: &str) -> (Vec<NodeIR>, Vec<Warning>) {
             }
             return (nodes, warnings);
         }
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), vec![Warning::new("missing_proxies", "YAML 缺少节点列表")]);
     }
     let mut nodes = Vec::new();
     let mut warnings = Vec::new();

@@ -1,6 +1,5 @@
 use crate::ir::{NodeIR, Transport};
 use crate::util::sha256_hex;
-use serde_json::Value;
 
 /// 凭据指纹：不可逆，仅用于 node_key 与「凭据是否变化」判断。
 pub fn credential_source(n: &NodeIR) -> String {
@@ -79,81 +78,10 @@ pub fn node_key(source_id: i64, n: &NodeIR) -> String {
     format!("n_{}", &sha256_hex(raw.as_bytes())[..32])
 }
 
-/// 规范化内容哈希：去掉 name、下划线键与 Reality 轮换字段后的稳定 JSON。
+/// node_key 标识同一节点，内容指纹覆盖完整 IR（包括原名和 REALITY 轮换参数）。
+/// IR 中的映射使用 BTreeMap，序列化顺序稳定。
 pub fn content_hash(n: &NodeIR) -> String {
-    let mut clone = n.clone();
-    clone.name = String::new();
-    let mut value = serde_json::to_value(&clone).unwrap_or(Value::Null);
-    if clone.tls.is_reality() {
-        let is_reality = clone.tls.is_reality();
-        strip_volatile(&mut value, is_reality);
-    } else {
-        strip_volatile(&mut value, false);
-    }
-    let canonical = canonical_json(&value);
-    sha256_hex(canonical.as_bytes())
-}
-
-fn strip_volatile(value: &mut Value, reality: bool) {
-    match value {
-        Value::Object(map) => {
-            let keys: Vec<String> = map.keys().cloned().collect();
-            for key in keys {
-                if key.starts_with('_') {
-                    map.remove(&key);
-                    continue;
-                }
-                if reality
-                    && (key == "reality_short_id" || key == "reality_spider_x" || key == "sni")
-                {
-                    map.remove(&key);
-                    continue;
-                }
-                if let Some(child) = map.get_mut(&key) {
-                    strip_volatile(child, reality);
-                }
-            }
-        }
-        Value::Array(items) => {
-            for item in items.iter_mut() {
-                strip_volatile(item, reality);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// 对象键排序、无空白 JSON。
-pub fn canonical_json(value: &Value) -> String {
-    match value {
-        Value::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            let mut out = String::from("{");
-            for (i, key) in keys.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push_str(&serde_json::to_string(key).unwrap_or_default());
-                out.push(':');
-                out.push_str(&canonical_json(&map[*key]));
-            }
-            out.push('}');
-            out
-        }
-        Value::Array(items) => {
-            let mut out = String::from("[");
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push_str(&canonical_json(item));
-            }
-            out.push(']');
-            out
-        }
-        other => serde_json::to_string(other).unwrap_or_default(),
-    }
+    sha256_hex(&serde_json::to_vec(n).expect("NodeIR is serializable"))
 }
 
 #[cfg(test)]
@@ -197,14 +125,14 @@ mod tests {
     }
 
     #[test]
-    fn reality_rotation_fields_do_not_change_identity_or_content_hash() {
+    fn reality_rotation_changes_content_but_not_identity() {
         let n = sample();
         let mut rotated = n.clone();
         rotated.tls.reality_short_id = "ffff".into();
         rotated.tls.sni = "rotated.example".into();
         rotated.tls.reality_spider_x = "/x".into();
         assert_eq!(node_key(1, &n), node_key(1, &rotated));
-        assert_eq!(content_hash(&n), content_hash(&rotated));
+        assert_ne!(content_hash(&n), content_hash(&rotated));
     }
 
     #[test]
@@ -216,11 +144,12 @@ mod tests {
     }
 
     #[test]
-    fn name_does_not_affect_content_hash() {
+    fn name_changes_content_but_not_identity() {
         let n = sample();
         let mut renamed = n.clone();
         renamed.name = "完全不同".into();
-        assert_eq!(content_hash(&n), content_hash(&renamed));
+        assert_eq!(node_key(1, &n), node_key(1, &renamed));
+        assert_ne!(content_hash(&n), content_hash(&renamed));
     }
 
     #[test]

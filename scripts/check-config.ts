@@ -48,7 +48,7 @@ const checks: [string, boolean][] = [
   ['仅公网出站', config.compatibility_flags?.includes('global_fetch_strictly_public') === true],
   ['禁用 Node 定时器对象', config.compatibility_flags?.includes('no_nodejs_global_timers') === true],
   ['入口 worker/index.ts', config.main === 'worker/index.ts'],
-  ['Cron 定时刷新', Array.isArray(config.triggers?.crons) && config.triggers.crons.length > 0],
+  ['Cron 每 15 分钟检查到期源', config.triggers?.crons?.includes('*/15 * * * *') === true],
   ['可观测性开启、关闭逐请求日志', config.observability?.logs?.enabled === true && config.observability?.logs?.invocation_logs === false],
   ['项目名称三方一致', config.name === 'subfuse' && cargo.package?.name === 'subfuse' && pkg.name === 'subfuse'],
   ['Rust edition 2024', cargo.package?.edition === '2024'],

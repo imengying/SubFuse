@@ -669,6 +669,12 @@ body::before {
   font-size: 15px;
   margin-right: 8px;
 }
+.brand, .brand > span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .brand-svg {
   flex: 0 0 auto;
   display: block;
@@ -691,7 +697,7 @@ body::before {
   display: none;
   gap: 4px;
 }
-@media (min-width: 768px) {
+@media (min-width: 900px) {
   .top-nav {
     display: flex;
   }
@@ -752,7 +758,7 @@ body::before {
   /* 给固定底栏留出等高下内边距，否则最后一张卡被挡住 */
   padding-bottom: 96px;
 }
-@media (min-width: 768px) {
+@media (min-width: 900px) {
   .main {
     padding: 24px 16px 48px;
   }
@@ -771,7 +777,7 @@ body::before {
   border-top: 1px solid var(--border-default);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
-@media (min-width: 768px) {
+@media (min-width: 900px) {
   .bottom-nav {
     display: none;
   }
@@ -810,7 +816,7 @@ body::before {
   /* 视口本身不拦截点击，只有卡片拦截 */
   pointer-events: none;
 }
-@media (max-width: 767px) {
+@media (max-width: 899px) {
   .toast-viewport {
     bottom: calc(72px + env(safe-area-inset-bottom, 0px));
     right: 12px;
@@ -1971,21 +1977,22 @@ body::before {
   gap: 12px;
 }
 
-/* 二维码分享弹窗：紧凑居中、零滚动条 */
+/* 二维码弹窗在小高度下优先保证操作按钮可达 */
 .dialog.dialog-qr {
   width: min(388px, 100%);
-  max-height: none;
-  overflow: visible;
+  min-width: 0;
+  max-height: calc(100dvh - 32px);
 }
 .dialog.dialog-qr .dialog-head {
   padding: 18px 20px 12px;
 }
 .dialog.dialog-qr .dialog-body {
-  overflow: visible;
+  overflow-y: auto;
   padding: 0 20px 20px;
 }
 .qr-modal-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 .dialog.dialog-qr .qr-stage {
@@ -2002,8 +2009,8 @@ body::before {
   box-shadow: 0 6px 20px -8px rgba(0, 0, 0, 0.28);
 }
 .dialog.dialog-qr .qr-host {
-  width: 192px;
-  height: 192px;
+  width: min(192px, 54vw, 42dvh);
+  aspect-ratio: 1;
 }
 .qr-link-box {
   padding: 9px 12px;
@@ -2125,4 +2132,60 @@ input[type='checkbox'] {
   padding: 4px 8px;
   border-radius: 8px;
   font-size: 12px;
+}
+
+.icon-act:disabled, .pn-override:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.pn-source {
+  margin-left: auto;
+  max-width: 30%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cleanup-targets {
+  max-height: 24dvh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.chip, .group-summary-main, .list-item-main {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.chip button {
+  flex-shrink: 0;
+}
+@media (max-height: 540px) and (min-width: 560px) {
+  .dialog.dialog-qr {
+    width: min(630px, 100%);
+  }
+  .qr-modal-body {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+  .dialog.dialog-qr .qr-stage {
+    grid-row: span 3;
+    padding: 8px;
+  }
+}
+@media (max-width: 375px) {
+  .dialog.dialog-qr .qr-actions .btn {
+    padding-inline: 4px;
+  }
+  .dialog.dialog-qr .qr-actions svg {
+    display: none;
+  }
+}
+
+@media (min-width: 900px) and (max-width: 1060px) {
+  .top-nav button {
+    gap: 4px;
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+}
+.selection-bar[hidden] {
+  display: none !important;
 }

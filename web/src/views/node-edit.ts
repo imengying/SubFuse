@@ -16,21 +16,27 @@ export interface EditNodeResult {
   affected_profile_ids: number[]
 }
 
-interface EditPayload {
+const credentialLabels = {
+  username: '用户名', password: '密码', uuid: 'UUID', cipher: '加密方式', flow: 'Flow',
+  obfs: '混淆方式', obfs_password: '混淆密码', private_key: '私钥', public_key: '公钥',
+  preshared_key: '预共享密钥', local_address_v4: '本地 IPv4', local_address_v6: '本地 IPv6',
+}
+type Credential = keyof typeof credentialLabels
+const credentials: Record<typeof PROTOCOLS[number], Credential[]> = {
+  vless: ['uuid', 'flow'], vmess: ['uuid', 'cipher'], trojan: ['password'],
+  ss: ['cipher', 'password'], hysteria2: ['password', 'obfs', 'obfs_password'],
+  tuic: ['uuid', 'password'], anytls: ['password'],
+  socks5: ['username', 'password'], http: ['username', 'password'],
+  wireguard: ['private_key', 'public_key', 'preshared_key', 'local_address_v4', 'local_address_v6'],
+}
+
+interface EditPayload extends Partial<Record<Credential, string>> {
   node_key: string
-  clear_credentials?: string[]
   display_name?: string | null
   status?: string
   protocol?: string
   server?: string
   port?: number
-  uuid?: string
-  password?: string
-  username?: string
-  cipher?: string
-  flow?: string
-  obfs?: string
-  obfs_password?: string
   sni?: string
   alpn?: string[]
   fingerprint?: string
@@ -42,12 +48,6 @@ interface EditPayload {
   grpc_service_name?: string
   reality_public_key?: string
   reality_short_id?: string
-}
-
-function credentialField(protocol: string): { key: 'uuid' | 'password' | 'username'; label: string } {
-  if (protocol === 'vless' || protocol === 'vmess') return { key: 'uuid', label: 'UUID' }
-  if (protocol === 'socks5' || protocol === 'http') return { key: 'username', label: '用户名' }
-  return { key: 'password', label: '密码 / 凭据' }
 }
 
 export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: EditNodeResult) => void | Promise<void>): void {
@@ -79,10 +79,6 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
   const port = textInput(String(node.port), '443')
   port.inputMode = 'numeric'
   port.classList.add('mono')
-
-  const cred = credentialField(node.protocol)
-  const credInput = textInput(irString(cred.key), cred.label)
-  credInput.classList.add('mono')
 
   // ---- 高级：TLS 与传输 ----
   let tlsEnabledVal = tls.enabled === true
@@ -117,28 +113,38 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
     errorHost.replaceChildren(note(message, 'danger', { alert: true }))
   }
 
-  const credField = field({ label: cred.label }, credInput)
-  const credFieldLabel = credField.querySelector('.label-text')
-
-  protocolSelect.addEventListener('change', () => {
-    const next = credentialField(protocolSelect.value)
-    if (credFieldLabel) credFieldLabel.textContent = next.label
-    credInput.placeholder = next.label
-    if (!credInput.value) credInput.value = irString(next.key)
-  })
+  const credField = el('div')
+  const inputs = new Map<Credential, HTMLInputElement>()
+  const renderCredentials = () => {
+    inputs.clear()
+    errorHost.replaceChildren()
+    const protocol = protocolSelect.value as typeof PROTOCOLS[number]
+    const fields = credentials[protocol]
+    credField.className = fields.length > 1 ? 'form-grid form-grid-2' : 'form-grid'
+    credField.replaceChildren(...fields.map((key) => {
+      const optional = ['http', 'socks5'].includes(protocol) ||
+        ['flow', 'obfs', 'obfs_password', 'preshared_key'].includes(key) || (key === 'cipher' && protocol === 'vmess')
+      const initial = protocol === node.protocol ? irString(key) : ''
+      const input = textInput(initial, optional ? '可选' : credentialLabels[key])
+      input.required = !optional && !key.startsWith('local_address')
+      input.classList.add('mono')
+      input.autocomplete = 'off'
+      inputs.set(key, input)
+      return field({ label: credentialLabels[key] }, input)
+    }))
+  }
+  protocolSelect.addEventListener('change', renderCredentials)
+  renderCredentials()
 
   const collect = (): EditPayload => {
     const payload: EditPayload = { node_key: node.node_key }
     const nextProtocol = protocolSelect.value
-    const nextCred = credentialField(nextProtocol)
     if (nextProtocol !== node.protocol) payload.protocol = nextProtocol
     if (server.value.trim() !== node.server) payload.server = server.value.trim()
     if (Number(port.value) !== node.port) payload.port = Number(port.value)
-    if (nextCred.key !== cred.key) {
-      payload.clear_credentials = [cred.key]
-      if (credInput.value.trim()) payload[nextCred.key] = credInput.value.trim()
-    } else if (credInput.value.trim() !== irString(cred.key)) {
-      if (credInput.value.trim()) payload[nextCred.key] = credInput.value.trim()
+    for (const [key, input] of inputs) {
+      const value = input.value.trim()
+      if (nextProtocol !== node.protocol || value !== irString(key)) payload[key] = value
     }
 
     const nextDisplay = displayName.value.trim() || null
@@ -236,11 +242,23 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
           const nextPort = Number(port.value)
           if (!Number.isInteger(nextPort) || nextPort < 1 || nextPort > 65535) {
             showError('端口必须在 1–65535 之间')
-            throw new Error('validation')
+            return false
           }
           if (!server.value.trim()) {
             showError('服务器地址不能为空')
-            throw new Error('validation')
+            return false
+          }
+          for (const [key, input] of inputs) {
+            if (input.required && !input.value.trim()) {
+              showError(`${credentialLabels[key]}不能为空`)
+              input.focus()
+              return false
+            }
+          }
+          if (protocolSelect.value === 'wireguard' &&
+              !inputs.get('local_address_v4')?.value.trim() && !inputs.get('local_address_v6')?.value.trim()) {
+            showError('请填写本地 IPv4 或 IPv6 地址')
+            return false
           }
           try {
             const result = await api.post<EditNodeResult>('/api/nodes/edit', collect())
@@ -252,7 +270,7 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
           } catch (err) {
             const message = apiErrorMessage(err)
             showError(message)
-            throw new Error(message)
+            return false
           }
         },
       },

@@ -1,5 +1,5 @@
 /**
- * 定时刷新（Cron `0 * /6 * * *`）：抓取所有到期远端源并刷新节点池。
+ * 每 15 分钟检查一次：抓取所有到期远端源并刷新节点池。
  * 与手动刷新共用同一逻辑，避免两条路径行为分叉。
  */
 import type { Env } from './env'
@@ -8,7 +8,7 @@ import { getSourceUrl, listSources, refreshSourceNodes, type SourceRow } from '.
 import { safeFetchText } from './safe-fetch'
 import { parseUserinfo } from './subscription/headers'
 import { wasmParseSources } from './wasm/glue'
-import { pregenerateAll } from './pregenerate'
+import { pregenerateProfiles } from './pregenerate'
 
 export interface RefreshOneResult {
   source_id: number
@@ -50,7 +50,12 @@ export async function refreshOneSource(env: Env, source: SourceRow): Promise<Ref
     })
     if (!parsed.ok) throw new Error(parsed.error?.message ?? '解析失败')
     const result = parsed.results[0]
-    const stats = await refreshSourceNodes(env, ring, source.id, result.nodes as never[], result.warnings, 'replace')
+    // 只有明确声明的空列表可以清空上游。提示页、空响应、解析全失败保留最近一次可用数据。
+    const explicitEmpty = ['clash', 'base64+clash', 'json'].includes(result.format) && !result.warnings.length
+    if (!result.nodes.length && !explicitEmpty) {
+      throw new Error('上游内容未解析出有效节点，已保留原节点，请检查订阅地址和有效期')
+    }
+    const stats = await refreshSourceNodes(env, ring, source.id, result.nodes, result.warnings, 'replace')
     const userinfo = parseUserinfo(fetched.headers['subscription-userinfo'])
 
     await env.DB.prepare(
@@ -121,15 +126,6 @@ async function recordRefreshRun(
   }
 }
 
-/** 是否到期：从未刷新，或距上次刷新超过 fetch_interval_minutes */
-export function isSourceDue(source: SourceRow, now = Date.now()): boolean {
-  if (source.enabled !== 1) return false
-  if (source.kind === 'manual') return false
-  const intervalMs = Math.max(1, source.fetch_interval_minutes ?? 720) * 60_000
-  const last = source.last_refresh_at ?? 0
-  return now - last >= intervalMs
-}
-
 /** 立即刷新全部启用的远端源（不看是否到期），供管理端「全部刷新」按钮调用 */
 export async function refreshAllSources(env: Env): Promise<RefreshOneResult[]> {
   const sources = await listSources(env)
@@ -141,19 +137,15 @@ export async function refreshAllSources(env: Env): Promise<RefreshOneResult[]> {
   return results
 }
 
-/**
- * 定时刷新 + 变更驱动预生成：刷新完所有到期的源后重建渲染产物，
- * 让 `/sub` 命中预生成产物（只剩一条 SELECT + 解密）。
- */
+/* 没有到期源或内容无变化时无需重建。缺失的默认产物由订阅读取路径回填。 */
 export async function runScheduledRefresh(env: Env): Promise<RefreshOneResult[]> {
-  const sources = await listSources(env)
   const now = Date.now()
+  const { results: due } = await env.DB.prepare(
+    `SELECT * FROM sources WHERE enabled = 1 AND kind = 'remote'
+       AND (last_refresh_at IS NULL OR last_refresh_at + fetch_interval_minutes * 60000 <= ?)`,
+  ).bind(now).all<SourceRow>()
   const results: RefreshOneResult[] = []
-  for (const source of sources) {
-    if (!isSourceDue(source, now)) continue
-    results.push(await refreshOneSource(env, source))
-  }
-  // 即使本次没有源到期，也补齐「从未生成过」的产物
-  await pregenerateAll(env)
+  for (const source of due) results.push(await refreshOneSource(env, source))
+  await pregenerateProfiles(env, results.flatMap((r) => r.affectedProfileIds ?? []))
   return results
 }

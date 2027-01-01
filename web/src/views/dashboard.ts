@@ -18,14 +18,16 @@ export function renderDashboard(
   api: ApiClient,
   data: DashboardData,
   reload: () => Promise<void>,
-  navigate: (page: string) => void,
+  navigate: (page: string, create?: boolean) => void,
 ): HTMLElement {
   const { state, nodes } = data
   const enabledSources = state.sources.filter((s) => s.enabled === 1)
   const remoteSources = state.sources.filter((s) => s.kind === 'remote')
   const manualSources = state.sources.filter((s) => s.kind === 'manual')
   const failedSources = state.sources.filter((s) => s.enabled === 1 && s.last_error && s.last_error.length > 0)
-  const activeNodes = nodes.filter((n) => n.status === 'active')
+  const enabledIds = new Set(enabledSources.map((s) => s.id))
+  const activeNodes = nodes.filter((n) => n.status === 'active' && enabledIds.has(n.source_id))
+  const canRefresh = enabledSources.some((s) => s.kind === 'remote')
   const staleNodes = nodes.filter((n) => n.status === 'stale')
   const disabledNodes = nodes.filter((n) => n.status === 'disabled')
   const enabledProfiles = state.profiles.filter((p) => p.enabled)
@@ -41,11 +43,17 @@ export function renderDashboard(
   }
 
   const refreshAll = asyncButton({
-    label: '立即刷新',
+    label: canRefresh ? '立即刷新' : !state.sources.length ? '添加源' : enabledSources.length ? '导入节点' : '管理源',
     variant: 'primary',
-    iconPath: ICONS.refresh,
+    iconPath: canRefresh ? ICONS.refresh : ICONS.plus,
     pendingLabel: '刷新中…',
     onClick: async () => {
+      if (!canRefresh) {
+        if (!state.sources.length) navigate('sources', true)
+        else if (enabledSources.length) navigate('nodes', true)
+        else navigate('sources')
+        return
+      }
       try {
         const res = await api.post<{ results: { ok: boolean; error?: string }[] }>('/api/sources/refresh')
         const failed = res.results.filter((r) => !r.ok)
@@ -65,7 +73,7 @@ export function renderDashboard(
   const health =
     failedSources.length > 0
       ? { label: '需要处理', tone: 'danger' as const, iconPath: ICONS.alertCircle }
-      : state.sources.length === 0
+      : activeNodes.length === 0
         ? { label: '待配置', tone: 'default' as const, iconPath: ICONS.sparkles }
         : { label: '运行正常', tone: 'ok' as const, iconPath: ICONS.checkCircle }
 
@@ -77,10 +85,11 @@ export function renderDashboard(
   )
 
   const heroTitle =
-    enabledSources.length > 0
-      ? `${enabledSources.length} 个源正在供节点`
+    activeNodes.length > 0
+      ? `${new Set(activeNodes.map((n) => n.source_id)).size} 个源正在提供节点`
+      : enabledSources.length ? '还没有可用节点'
       : state.sources.length > 0
-        ? '所有上游源均已停用'
+        ? '所有源均已停用'
         : '先添加一个源开始聚合'
 
   const heroMeta = el(
@@ -96,9 +105,9 @@ export function renderDashboard(
     {
       class: 'btn',
       attrs: { type: 'button' },
-      on: { click: () => navigate('subscriptions') },
+      on: { click: () => navigate(state.sources.length ? 'subscriptions' : 'nodes', !state.sources.length || !state.profiles.length) },
     },
-    el('span', { text: '订阅链接' }),
+    el('span', { text: !state.sources.length ? '导入节点' : !state.profiles.length ? '创建订阅' : '订阅链接' }),
     icon(ICONS.arrowRight, 15),
   )
 
@@ -182,7 +191,7 @@ export function renderDashboard(
     statCard({
       label: '刷新失败源',
       value: failedSources.length,
-      hint: failedSources.length > 0 ? '点击前往源管理查看错误' : '上次刷新全部成功',
+      hint: failedSources.length > 0 ? '点击前往源管理查看错误' : latestRefreshAt ? '上次刷新全部成功' : '尚未刷新',
       iconPath: ICONS.gauge,
       accentClass: failedSources.length > 0 ? 'accent-danger' : 'accent-muted',
       targetPage: 'sources',
@@ -227,7 +236,7 @@ export function renderDashboard(
   // 右卡：源健康（SubBoost 风格圆点状态 + 节点计数胶囊）
   const healthBody =
     state.sources.length === 0
-      ? emptyState('还没有源', '点击下方「导入 / 管理源」添加远端或手工源。')
+      ? emptyState('还没有源', '点击「管理源」添加远端或手工源。')
       : el(
           'div',
           { class: 'health-list' },
