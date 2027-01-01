@@ -1,5 +1,5 @@
 /** 登录页：居中品牌 Logo + SubBoost 聚光灯卡片 + 用户名/密码 + 可选 Turnstile。 */
-import { brandLogo, el, ICONS } from '../ui/dom'
+import { brandLogo, el, icon, ICONS } from '../ui/dom'
 import { asyncButton, button, field, note, textInput } from '../ui/components'
 import { attachSpotlight } from '../ui/parts'
 import { createTurnstileWidget, type TurnstileWidget } from '../ui/turnstile'
@@ -96,8 +96,21 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
       const next: ThemeName = getCurrentTheme() === 'dark' ? 'light' : 'dark'
       persistTheme(next)
       applyTheme(next)
-      widget?.destroy()
-      opts.onThemeChange?.()
+      const label = next === 'dark' ? '切换到浅色主题' : '切换到深色主题'
+      themeToggle.title = label
+      themeToggle.setAttribute('aria-label', label)
+      themeToggle.replaceChildren(icon(next === 'dark' ? ICONS.sun : ICONS.moon, 16))
+      if (widget && siteKey) {
+        const oldEl = widget.element
+        widget.destroy()
+        widget = createTurnstileWidget({
+          siteKey,
+          theme: next,
+          onError: (message) => showError(message),
+          onVerified: () => clearError(),
+        })
+        oldEl.replaceWith(widget.element)
+      }
     },
   })
   themeToggle.classList.add('login-theme-toggle', 'btn-icon')

@@ -67,12 +67,14 @@ export function createProfileNodesPanel(options: ProfileNodesPanelOptions): HTML
           enabled: meta.enabled,
         }))
       await api.put(`/api/profiles/${profile.id}/nodes`, { selections })
+      renderSummary()
       await reload()
     } catch (err) {
       saveError = apiErrorMessage(err)
       toast(saveError, 'danger')
     } finally {
       saving = false
+      renderSummary()
       render()
     }
   }
@@ -327,14 +329,15 @@ export function createProfileNodesPanel(options: ProfileNodesPanelOptions): HTML
   }
 
   const render = (): void => {
-    // 每次都构建新正文：旧正文已经被 replaceChildren() 摘掉了，
-    // 再对它 replaceWith() 不会生效（会把旧的 loading 态 append 回去）
+    const prevPickerScroll = listHost.querySelector('.member-picker')?.scrollTop ?? 0
     disposeSortables()
     if (!expanded) {
       listHost.replaceChildren()
       return
     }
     listHost.replaceChildren(renderBody())
+    const nextPicker = listHost.querySelector('.member-picker')
+    if (nextPicker && prevPickerScroll > 0) nextPicker.scrollTop = prevPickerScroll
   }
 
   const toggle = (): void => {

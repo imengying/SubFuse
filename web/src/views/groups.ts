@@ -211,6 +211,7 @@ export function createGroupManager(options: GroupManagerOptions): HTMLElement {
                 await api.post(`/api/profiles/${profile.id}/groups`, body)
               }
               toast(group ? '策略组已保存' : '策略组已创建', 'success')
+              await refreshGroups()
               await reload()
             } catch (err) {
               const message = apiErrorMessage(err)
@@ -339,6 +340,7 @@ export function createGroupManager(options: GroupManagerOptions): HTMLElement {
                 try {
                   await api.del(`/api/groups/${group.id}`)
                   toast('策略组已删除', 'success')
+                  await refreshGroups()
                   await reload()
                 } catch (err) {
                   toast(apiErrorMessage(err), 'danger')
@@ -372,15 +374,16 @@ export function createGroupManager(options: GroupManagerOptions): HTMLElement {
   // 首次加载：占位骨架，拿到数据后替换（不能清掉 header）
   listHost.append(el('div', { class: 'skeleton skeleton-line' }))
 
-  void api
-    .get<{ groups: GroupRow[] }>(`/api/profiles/${profile.id}/groups`)
-    .then((res) => {
+  const refreshGroups = async (): Promise<void> => {
+    try {
+      const res = await api.get<{ groups: GroupRow[] }>(`/api/profiles/${profile.id}/groups`)
       groups = res.groups
       renderList()
-    })
-    .catch((err) => {
+    } catch (err) {
       listHost.replaceChildren(note(apiErrorMessage(err), 'danger', { alert: true }))
-    })
+    }
+  }
+  void refreshGroups()
 
   return host
 }

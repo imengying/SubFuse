@@ -15,7 +15,7 @@ interface SettingsResponse {
 }
 
 export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTMLElement {
-  const host = el('div', { class: 'stack animate-page-in' })
+  const host = el('div', { class: 'stack' })
   const body = el('div', { class: 'stack' }, el('div', { class: 'muted text-xs', text: '加载设置…' }))
   host.append(
     card('系统设置', body, '配置站点名称与登录人机验证。'),
@@ -65,6 +65,10 @@ export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTM
         }
         const saved = await api.put<SettingsResponse>('/api/settings', payload)
         secret.value = ''
+        secret.placeholder = saved.turnstile.has_secret ? '留空不变' : 'Secret Key'
+        secretBadge.textContent = saved.turnstile.has_secret ? '已配置' : '未配置'
+        secretBadge.className = saved.turnstile.has_secret ? 'badge badge-ok' : 'badge'
+        clearSecret.disabled = !saved.turnstile.has_secret
         drawStatus(saved.turnstile_state, saved.turnstile_warning)
         toast(
           saved.turnstile_state === 'broken' ? '已保存，但配置不完整，登录会被拒绝' : '设置已保存',
@@ -88,6 +92,10 @@ export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTM
       errorHost.replaceChildren()
       try {
         const saved = await api.put<SettingsResponse>('/api/settings', { turnstile: { clear_secret: true } })
+        secret.placeholder = 'Secret Key'
+        secretBadge.textContent = '未配置'
+        secretBadge.className = 'badge'
+        clearSecret.disabled = true
         drawStatus(saved.turnstile_state, saved.turnstile_warning)
         toast('已清除私钥', 'success')
         await reload()

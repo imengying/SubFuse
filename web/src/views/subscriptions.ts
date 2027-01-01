@@ -48,6 +48,7 @@ export function renderSubscriptions(
   reload: () => Promise<void>,
   openPreview: (profile: ProfileBundle) => void,
   view: SubscriptionsViewState = { expandedPanels: new Set(), expandedGroups: new Set() },
+  syncSilent: () => Promise<void> = reload,
 ): HTMLElement {
   const openEditor = (profile: ProfileBundle | null) => {
     let encryptMode: ProfileBundle['encrypt_mode'] = profile?.encrypt_mode ?? 'none'
@@ -424,14 +425,15 @@ export function renderSubscriptions(
           shortDisplay,
           el('span', {
             class: 'muted-45 text-2xs break-words',
+            dataset: { profileMeta: String(profile.id) },
             text: `r${profile.revision} · 默认 ${profile.default_target} · ${profile.template_mode === 'nodes' ? '仅节点' : '完整配置'}`,
           }),
           el('div', { class: 'sub-quick-bar' }, links, shortControls),
         ),
         controls,
       ),
-      createProfileNodesPanel({ api, profile, nodes, reload, view }),
-      createGroupManager({ api, profile, nodes, reload, view }),
+      createProfileNodesPanel({ api, profile, nodes, reload: syncSilent, view }),
+      createGroupManager({ api, profile, nodes, reload: syncSilent, view }),
     )
     return cardBody
   })
@@ -455,7 +457,7 @@ export function renderSubscriptions(
 
   return el(
     'div',
-    { class: 'stack animate-page-in' },
+    { class: 'stack' },
     card('订阅链接', list, '随时修改名称、节点绑定或策略组，链接本身不会变化。', {
       action: addButton,
     }),

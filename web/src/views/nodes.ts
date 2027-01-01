@@ -335,7 +335,7 @@ export function renderNodes(
   rerenderList()
   return el(
     'div',
-    { class: 'stack animate-page-in' },
+    { class: 'stack' },
     card('节点池', el('div', { class: 'stack' }, toolbar, listHost), '按源与状态筛选；批量操作会先预览级联影响面。', {
       action: importButton,
     }),

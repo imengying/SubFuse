@@ -309,7 +309,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
 
   return el(
     'div',
-    { class: 'stack animate-page-in' },
+    { class: 'stack' },
     card('源管理', list, '导入上游订阅或手工节点，远端源按刷新间隔自动同步。', {
       action: addButton,
     }),

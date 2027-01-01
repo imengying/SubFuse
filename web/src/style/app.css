@@ -1923,3 +1923,19 @@ body::before {
 .login-fields [hidden] {
   display: none !important;
 }
+
+/* 局部刷新防屏闪：保留已有内容尺寸，仅轻微降不透明度提示刷新中 */
+.preview-body {
+  transition: opacity 120ms ease;
+}
+.preview-body.is-refreshing {
+  opacity: 0.72;
+}
+.preview-skeleton {
+  height: 240px;
+}
+.nav-count[hidden],
+.bottom-nav-badge[hidden],
+.preview-body [hidden] {
+  display: none !important;
+}

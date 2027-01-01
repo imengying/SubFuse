@@ -1,5 +1,5 @@
 /**
- * 应用外壳：登录态检查、单行页头（Logo + 导航菜单同行）、移动端底栏、主题切换、页面路由。
+ * 应用外壳：登录态检查、持久化单行页头与底栏（切主题/刷新数据不拆壳、不闪烁）、页面路由。
  */
 import { brandLogo, clear, el, icon, ICONS, mount } from './ui/dom'
 import { button } from './ui/components'
@@ -31,6 +31,16 @@ function readPageFromHash(): PageId {
   return (NAV.find((item) => item.id === hash)?.id ?? 'dashboard') as PageId
 }
 
+interface ShellRefs {
+  header: HTMLElement
+  main: HTMLElement
+  bottomNav: HTMLElement
+  brandText: HTMLElement
+  themeToggle: HTMLButtonElement
+  topButtons: Map<PageId, { btn: HTMLButtonElement; countEl: HTMLElement }>
+  bottomButtons: Map<PageId, { btn: HTMLButtonElement; badgeEl: HTMLElement }>
+}
+
 export function bootApp(root: HTMLElement): void {
   let state: AppState | null = null
   let nodes: NodeItem[] = []
@@ -38,6 +48,8 @@ export function bootApp(root: HTMLElement): void {
   let appName = 'SubFuse'
   /** 登录页需要的人机验证站点公钥（后端 /api/auth/session 返回；空表示未启用） */
   let turnstileSiteKey = ''
+  let shell: ShellRefs | null = null
+  let renderedPage: PageId | null = null
 
   const nodesView: NodesViewState = {
     nodes,
@@ -48,7 +60,7 @@ export function bootApp(root: HTMLElement): void {
     visible: 100,
   }
   const previewView: PreviewState = { profileId: null, target: 'mihomo', mode: 'full', result: null, error: null, loading: false }
-  // 订阅页的可折叠区展开状态：reload() 会整页重渲染，状态留在 App 层才不会点一次就收起
+  // 订阅页的可折叠区展开状态：reload() 会更新页面，状态留在 App 层才不会收起
   const subscriptionsView: SubscriptionsViewState = { expandedPanels: new Set<number>(), expandedGroups: new Set<number>() }
 
   const api: ApiClient = createApiClient({
@@ -60,7 +72,7 @@ export function bootApp(root: HTMLElement): void {
           turnstileSiteKey = session.turnstileSiteKey ?? ''
         })
         .catch(() => undefined)
-        .finally(() => render())
+        .finally(() => render({ animate: false }))
     },
   })
 
@@ -78,15 +90,33 @@ export function bootApp(root: HTMLElement): void {
     const res = await api.get<{ nodes: NodeItem[] }>('/api/nodes')
     nodes = res.nodes
     nodesView.nodes = nodes
-    // 数据变少（如清理后）时不保留过大的展开量
     if (nodesView.visible > nodes.length + 100) nodesView.visible = 100
+  }
+
+  /** 静默同步全局状态与页头计数/订阅 revision，不卸载当前页面 DOM（避免局部操作触发整页屏闪） */
+  async function syncStateSilent(): Promise<void> {
+    try {
+      await loadState()
+      syncShell()
+      if (state && shell) {
+        for (const p of state.profiles) {
+          const metaEl = shell.main.querySelector<HTMLElement>(`[data-profile-meta="${p.id}"]`)
+          if (metaEl) {
+            metaEl.textContent = `r${p.revision} · 默认 ${p.default_target} · ${p.template_mode === 'nodes' ? '仅节点' : '完整配置'}`
+          }
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && (err as { status?: number }).status === 401) return
+      toast(apiErrorMessage(err), 'danger')
+    }
   }
 
   async function reload(): Promise<void> {
     try {
       await loadState()
       await loadNodes()
-      render()
+      render({ animate: false })
     } catch (err) {
       if (err instanceof Error && (err as { status?: number }).status === 401) return
       toast(apiErrorMessage(err), 'danger')
@@ -98,7 +128,7 @@ export function bootApp(root: HTMLElement): void {
     page = next
     window.location.hash = `#/${next}`
     window.scrollTo({ top: 0, behavior: 'auto' })
-    render()
+    render({ animate: true })
   }
 
   function openPreview(profile: ProfileBundle): void {
@@ -118,28 +148,31 @@ export function bootApp(root: HTMLElement): void {
     return null
   }
 
-  function renderHeader(): HTMLElement {
-    const brand = el(
-      'div',
-      { class: 'brand' },
-      brandLogo(28),
-      el('span', { text: state?.appName ?? appName }),
-    )
+  function syncThemeIcon(btn: HTMLButtonElement): void {
+    const dark = getCurrentTheme() === 'dark'
+    const label = dark ? '切换到浅色主题' : '切换到深色主题'
+    btn.title = label
+    btn.setAttribute('aria-label', label)
+    btn.replaceChildren(icon(dark ? ICONS.sun : ICONS.moon, 16))
+  }
 
-    // 桌面端 Logo 与导航菜单保持单行，但采用 SubBoost 风格图标 + 计数胶囊 + 发光选中态
+  function createShell(): ShellRefs {
+    const brandText = el('span', { text: state?.appName ?? appName })
+    const brand = el('div', { class: 'brand' }, brandLogo(28), brandText)
+
     const topNav = el('nav', { class: 'top-nav', attrs: { 'aria-label': '主导航' } })
+    const topButtons = new Map<PageId, { btn: HTMLButtonElement; countEl: HTMLElement }>()
     for (const item of NAV) {
-      const count = navCount(item.id)
+      const countEl = el('span', { class: 'nav-count', attrs: { hidden: true } })
       const btn = el(
         'button',
-        {
-          attrs: { type: 'button', 'aria-current': page === item.id ? 'page' : undefined },
-        },
+        { attrs: { type: 'button' } },
         icon(item.icon, 15),
         el('span', { text: item.label }),
-        count !== null ? el('span', { class: 'nav-count', text: String(count) }) : null,
-      )
+        countEl,
+      ) as HTMLButtonElement
       btn.addEventListener('click', () => navigate(item.id))
+      topButtons.set(item.id, { btn, countEl })
       topNav.append(btn)
     }
 
@@ -151,7 +184,7 @@ export function bootApp(root: HTMLElement): void {
         const next: ThemeName = getCurrentTheme() === 'dark' ? 'light' : 'dark'
         persistTheme(next)
         applyTheme(next)
-        render()
+        syncThemeIcon(themeToggle)
       },
     })
     themeToggle.classList.add('btn-quiet', 'btn-icon')
@@ -168,12 +201,12 @@ export function bootApp(root: HTMLElement): void {
           // 即使登出请求失败，也把本地状态清掉
         }
         state = null
-        render()
+        render({ animate: false })
       },
     })
     logout.classList.add('btn-quiet', 'btn-icon')
 
-    return el(
+    const header = el(
       'header',
       { class: 'header' },
       el(
@@ -185,33 +218,60 @@ export function bootApp(root: HTMLElement): void {
         el('div', { class: 'header-actions' }, themeToggle, logout),
       ),
     )
-  }
 
-  function renderBottomNav(): HTMLElement {
-    const nav = el('nav', { class: 'bottom-nav', attrs: { 'aria-label': '主导航' } })
+    const bottomNav = el('nav', { class: 'bottom-nav', attrs: { 'aria-label': '主导航' } })
+    const bottomButtons = new Map<PageId, { btn: HTMLButtonElement; badgeEl: HTMLElement }>()
     for (const item of NAV) {
-      const count = navCount(item.id)
-      const iconWrap = el(
-        'span',
-        { class: 'bottom-nav-icon' },
-        icon(item.icon, 19),
-        count !== null ? el('span', { class: 'bottom-nav-badge', text: String(count) }) : null,
-      )
+      const badgeEl = el('span', { class: 'bottom-nav-badge', attrs: { hidden: true } })
+      const iconWrap = el('span', { class: 'bottom-nav-icon' }, icon(item.icon, 19), badgeEl)
       const btn = el(
         'button',
-        {
-          attrs: { type: 'button', 'aria-current': page === item.id ? 'page' : undefined, 'aria-label': item.label },
-        },
+        { attrs: { type: 'button', 'aria-label': item.label } },
         iconWrap,
         el('span', { text: item.label }),
-      )
+      ) as HTMLButtonElement
       btn.addEventListener('click', () => navigate(item.id))
-      nav.append(btn)
+      bottomButtons.set(item.id, { btn, badgeEl })
+      bottomNav.append(btn)
     }
-    return nav
+
+    const main = el('main', { class: 'main' })
+    return { header, main, bottomNav, brandText, themeToggle, topButtons, bottomButtons }
   }
 
-  function renderPage(): HTMLElement {
+  function syncShell(): void {
+    if (!shell) return
+    shell.brandText.textContent = state?.appName ?? appName
+    syncThemeIcon(shell.themeToggle)
+    for (const item of NAV) {
+      const active = page === item.id
+      const count = navCount(item.id)
+      const top = shell.topButtons.get(item.id)
+      if (top) {
+        if (active) top.btn.setAttribute('aria-current', 'page')
+        else top.btn.removeAttribute('aria-current')
+        if (count !== null) {
+          top.countEl.textContent = String(count)
+          top.countEl.hidden = false
+        } else {
+          top.countEl.hidden = true
+        }
+      }
+      const bottom = shell.bottomButtons.get(item.id)
+      if (bottom) {
+        if (active) bottom.btn.setAttribute('aria-current', 'page')
+        else bottom.btn.removeAttribute('aria-current')
+        if (count !== null) {
+          bottom.badgeEl.textContent = String(count)
+          bottom.badgeEl.hidden = false
+        } else {
+          bottom.badgeEl.hidden = true
+        }
+      }
+    }
+  }
+
+  function buildPage(): HTMLElement {
     if (!state) return el('div')
     switch (page) {
       case 'dashboard':
@@ -222,40 +282,47 @@ export function bootApp(root: HTMLElement): void {
         nodesView.nodes = nodes
         return renderNodes(api, state, nodesView, reload)
       case 'subscriptions':
-        return renderSubscriptions(api, state, nodes, reload, openPreview, subscriptionsView)
+        return renderSubscriptions(api, state, nodes, reload, openPreview, subscriptionsView, syncStateSilent)
       case 'preview':
-        return renderPreview(api, state, previewView, () => render(), (next) => navigate(next as PageId))
+        return renderPreview(api, state, previewView, (next) => navigate(next as PageId))
       case 'settings':
-        return renderSettings(api, reload)
+        return renderSettings(api, syncStateSilent)
     }
   }
 
-  function render(): void {
+  function render(opts: { animate?: boolean } = {}): void {
     if (!state) {
+      shell = null
+      renderedPage = null
       mount(
         root,
         renderLogin(api, {
           appName,
           turnstileSiteKey,
           onSuccess: () => void reload(),
-          onThemeChange: () => render(),
         }),
       )
       return
     }
-    clear(root)
-    root.append(
-      renderHeader(),
-      el('main', { class: 'main' }, renderPage()),
-      renderBottomNav(),
-    )
+    const isFreshShell = shell === null
+    if (!shell) {
+      shell = createShell()
+      clear(root)
+      root.append(shell.header, shell.main, shell.bottomNav)
+    }
+    syncShell()
+    const shouldAnimate = opts.animate ?? (isFreshShell || renderedPage !== page)
+    const content = buildPage()
+    if (shouldAnimate) content.classList.add('animate-page-in')
+    shell.main.replaceChildren(content)
+    renderedPage = page
   }
 
   window.addEventListener('hashchange', () => {
     const next = readPageFromHash()
     if (next !== page) {
       page = next
-      render()
+      render({ animate: true })
     }
   })
 
@@ -269,15 +336,15 @@ export function bootApp(root: HTMLElement): void {
         document.title = appName
       }
       if (!session.authenticated) {
-        render()
+        render({ animate: false })
         return
       }
       await loadState()
       await loadNodes()
-      render()
+      render({ animate: true })
     } catch (err) {
       toast(apiErrorMessage(err), 'danger')
-      render()
+      render({ animate: false })
     }
   })()
 }

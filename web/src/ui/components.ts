@@ -161,7 +161,12 @@ export function segmented<T extends string>(
         'aria-selected': option.value === current ? 'true' : 'false',
       },
     })
-    btn.addEventListener('click', () => onSelect(option.value))
+    btn.addEventListener('click', () => {
+      for (const tab of host.querySelectorAll('button[role="tab"]')) {
+        tab.setAttribute('aria-selected', tab === btn ? 'true' : 'false')
+      }
+      onSelect(option.value)
+    })
     host.append(btn)
   }
   return host

@@ -285,7 +285,7 @@ export function renderDashboard(
 
   return el(
     'div',
-    { class: 'stack animate-page-in' },
+    { class: 'stack' },
     heroCard,
     stats,
     el(
