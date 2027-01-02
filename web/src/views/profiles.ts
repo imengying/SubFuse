@@ -1,23 +1,33 @@
 /**
- * 节点分组管理：
- * - 「节点绑定」模式：按订阅新建/排序分组，已勾选节点始终置顶显示，支持搜索、按源筛选、组内覆盖名与启停
- * - 「排序画布」模式：参考 SubBoost-Worker-Lite 卡片网格画布，支持 3/4/5 列切换、自动补位/直接互换、点击锁定、按地区排序与按源高亮
+ * 订阅管理：
+ * - 「节点管理」模式：直接新建/管理订阅与节点选择，载入时已选节点置顶；勾选/取消时原地不动，刷新或重新载入后再置顶
+ * - 「排序画布」模式：MD3 卡片网格画布，支持 3/4/5 列切换、自动补位/直接互换、点击锁定、按地区排序与按源高亮
  */
 import { el, icon, ICONS } from '../ui/dom'
 import { makeSortable } from '../ui/sortable'
 import { applyVisibleOrder, autoOrderByRegion, type DragDropMode } from '../ui/sortable-order'
-import { badge, button, confirmDialog, field, note, openDialog, protocolBadge, segmented, textInput } from '../ui/components'
+import {
+  badge,
+  button,
+  confirmDialog,
+  field,
+  note,
+  openDialog,
+  protocolBadge,
+  segmented,
+  switchField,
+  textInput,
+} from '../ui/components'
 import { card } from '../ui/parts'
 import { apiErrorMessage, type ApiClient } from '../api'
 import { toast } from '../ui/toast'
-import type { AppState, NodeGroupBundle, NodeItem } from '../types'
+import type { AppState, NodeItem, ProfileBundle } from '../types'
 
-export interface NodeGroupsViewState {
-  profileId: number | 'all'
-  expandedGroups: Set<number>
+export interface ProfilesViewState {
+  expandedProfiles: Set<number>
   pending: Set<Promise<unknown>>
-  mode: 'bind' | 'sort'
-  sortGroupId: number | null
+  mode: 'manage' | 'sort'
+  sortProfileId: number | null
 }
 
 type BindingMeta = { position: number; name_override: string | null; enabled: boolean }
@@ -57,17 +67,17 @@ function saveAutoFill(on: boolean): void {
   } catch {}
 }
 
-export function renderNodeGroups(
+export function renderProfiles(
   api: ApiClient,
   state: AppState,
   nodes: NodeItem[],
-  view: NodeGroupsViewState,
+  view: ProfilesViewState,
   reload: () => Promise<void>,
   syncStateSilent: () => Promise<void>,
-  navigate: (page: string) => void,
+  create = false,
 ): HTMLElement {
-  const hasProfiles = state.profiles.length > 0
-  const groups = state.nodeGroups ?? []
+  const profiles = state.profiles ?? []
+  const hasProfiles = profiles.length > 0
   const enabledSources = new Map(state.sources.filter((s) => s.enabled === 1).map((s) => [String(s.id), s.name]))
   const allSources = new Map(state.sources.map((s) => [s.id, s.name]))
   const activePool = nodes.filter((n) => n.status === 'active' && enabledSources.has(String(n.source_id)))
@@ -94,8 +104,8 @@ export function renderNodeGroups(
     return promise
   }
 
-  const saveGroupSelections = async (
-    group: NodeGroupBundle,
+  const saveProfileSelections = async (
+    profile: ProfileBundle,
     bindings: Map<string, BindingMeta>,
   ): Promise<void> => {
     const ordered = [...bindings.entries()].sort((a, b) => a[1].position - b[1].position)
@@ -105,72 +115,57 @@ export function renderNodeGroups(
       name_override: meta.name_override,
       enabled: meta.enabled,
     }))
-    await api.put(`/api/node-groups/${group.id}`, { selections })
-    group.nodes = selections.map((s) => ({
-      group_id: group.id,
+    await api.put(`/api/profiles/${profile.id}`, { selections })
+    profile.nodes = selections.map((s) => ({
+      profile_id: profile.id,
       node_key: s.node_key,
       position: s.position,
       name_override: s.name_override,
       enabled: s.enabled ? 1 : 0,
     }))
+    profile.node_count = selections.filter((s) => s.enabled && activeKeys.has(s.node_key)).length
     void syncStateSilent()
   }
 
-  const openGroupEditor = (group: NodeGroupBundle | null) => {
-    const defaultProfileId =
-      group?.profile_id ??
-      (typeof view.profileId === 'number' ? view.profileId : state.profiles[0]?.id ?? 0)
-    let selectedProfileId = defaultProfileId
-
-    const nameInput = textInput(group?.name ?? '', '分组名称')
-    const profileSelect = el(
-      'select',
-      { class: 'select', attrs: { 'aria-label': '所属订阅' } },
-      ...state.profiles.map((p) => el('option', { text: p.name, attrs: { value: String(p.id) } })),
-    ) as HTMLSelectElement
-    profileSelect.value = String(selectedProfileId)
-    profileSelect.addEventListener('change', () => {
-      selectedProfileId = Number(profileSelect.value)
-    })
-
+  const openProfileEditor = (profile: ProfileBundle | null) => {
+    let enabled = profile ? profile.enabled : true
+    const nameInput = textInput(profile?.name ?? '', '订阅名称')
     const errorHost = el('div')
 
     openDialog({
-      title: group ? '编辑分组' : '新建分组',
+      title: profile ? '编辑订阅' : '新建订阅',
       content: el(
         'div',
         { class: 'stack-sm' },
-        field({ label: '所属订阅' }, profileSelect),
-        field({ label: '分组名称' }, nameInput),
+        field({ label: '名称' }, nameInput),
+        switchField('启用', enabled, (value) => {
+          enabled = value
+        }),
         errorHost,
       ),
       actions: [
         { label: '取消', onClick: () => undefined },
         {
-          label: group ? '保存' : '创建',
+          label: profile ? '保存' : '创建',
           variant: 'primary',
           onClick: async () => {
             errorHost.replaceChildren()
             const name = nameInput.value.trim()
-            if (!selectedProfileId) {
-              errorHost.append(note('请先选择所属订阅', 'danger', { alert: true }))
-              return false
-            }
             if (!name) {
-              errorHost.append(note('分组名称不能为空', 'danger', { alert: true }))
+              errorHost.append(note('订阅名称不能为空', 'danger', { alert: true }))
               return false
             }
             try {
-              if (group) {
-                await api.put(`/api/node-groups/${group.id}`, { name, profile_id: selectedProfileId })
-                toast('分组已保存', 'success')
+              if (profile) {
+                await api.put(`/api/profiles/${profile.id}`, { name, enabled })
+                toast('订阅已保存', 'success')
               } else {
-                const res = await api.post<{ id: number }>('/api/node-groups', {
-                  profile_id: selectedProfileId,
-                  name,
-                })
-                if (res?.id) view.expandedGroups.add(res.id)
-                toast('分组已创建', 'success')
+                const res = await api.post<{ id: number }>('/api/profiles', { name, enabled })
+                if (res?.id) {
+                  view.expandedProfiles.add(res.id)
+                  view.mode = 'manage'
+                }
+                toast('订阅已创建', 'success')
               }
               await reload()
             } catch (err) {
@@ -183,20 +178,18 @@ export function renderNodeGroups(
     })
   }
 
+  if (create) openProfileEditor(null)
+
   // -------------------------------------------------------------------------
-  // 模式一：节点绑定（已勾选节点置顶）
+  // 模式一：节点管理（载入时已选置顶，勾选/取消原地不动，刷新或重新载入后再置顶）
   // -------------------------------------------------------------------------
-  const createGroupCard = (
-    group: NodeGroupBundle,
-    indexInProfile: number,
-    siblings: NodeGroupBundle[],
-  ): HTMLElement => {
+  const createProfileCard = (profile: ProfileBundle): HTMLElement => {
     const cardHost = el('div', { class: 'group-card' })
     const summaryHost = el('div', { class: 'group-head-row' })
     const bodyHost = el('div')
-    const bodyId = `ng-body-${group.id}`
+    const bodyId = `pm-body-${profile.id}`
 
-    let expanded = view.expandedGroups.has(group.id)
+    let expanded = view.expandedProfiles.has(profile.id)
     let search = ''
     let sourceFilter = 'all'
     let visible = PICKER_PAGE
@@ -205,11 +198,14 @@ export function renderNodeGroups(
     let cleared: Map<string, BindingMeta> | null = null
     let saveError = ''
     let bindings = new Map<string, BindingMeta>(
-      group.nodes.map((n, i) => [
+      (profile.nodes ?? []).map((n, i) => [
         n.node_key,
         { position: n.position ?? i, name_override: n.name_override, enabled: n.enabled !== 0 },
       ]),
     )
+    // 展开/载入时的顺序快照：操作期间勾选与取消不跳动，重新载入或再次展开时再置顶
+    let pinnedOrder: string[] = []
+    let pinnedSet = new Set<string>()
 
     let mountedBody: HTMLElement | null = null
     let bulkMetaEl: HTMLElement | null = null
@@ -218,9 +214,19 @@ export function renderNodeGroups(
     let clearBtn: HTMLButtonElement | null = null
     let undoBtn: HTMLButtonElement | null = null
     let pickerHost: HTMLElement | null = null
-    const pickerFields = new Map<string, { cb: HTMLInputElement; input: HTMLInputElement }>()
     let moreHost: HTMLElement | null = null
     let errorSlot: HTMLElement | null = null
+
+    type PickerRowRefs = {
+      rowEl: HTMLElement
+      cb: HTMLInputElement
+      input: HTMLInputElement
+      offBadge: HTMLElement
+      rightWrap: HTMLElement
+      toggleBtn: HTMLButtonElement | null
+      displayName: string
+    }
+    const pickerRows = new Map<string, PickerRowRefs>()
 
     const activeBoundCount = (): number => {
       let count = 0
@@ -238,16 +244,75 @@ export function renderNodeGroups(
       return usable === total ? `已选 ${total}` : `已选 ${total}（可用 ${usable}）`
     }
 
+    const syncRowState = (nodeKey: string): void => {
+      const refs = pickerRows.get(nodeKey)
+      if (!refs) return
+      const bound = bindings.get(nodeKey)
+      refs.cb.checked = Boolean(bound)
+      refs.rowEl.className = bound
+        ? bound.enabled
+          ? 'pn-row pn-row-bound'
+          : 'pn-row pn-row-bound pn-row-off'
+        : 'pn-row'
+      refs.input.disabled = !bound
+      refs.input.placeholder = bound ? '别名' : '勾选后设别名'
+      if (!bound) refs.input.value = ''
+      else if (document.activeElement !== refs.input) refs.input.value = bound.name_override ?? ''
+      refs.offBadge.hidden = !(bound && !bound.enabled)
+
+      if (bound && !refs.toggleBtn) {
+        const btn = el(
+          'button',
+          {
+            class: 'icon-act pn-toggle-btn',
+            attrs: { type: 'button' },
+            on: {
+              click: () => {
+                const current = bindings.get(nodeKey)
+                if (!current) return
+                current.enabled = !current.enabled
+                syncRowState(nodeKey)
+                saveBindings()
+              },
+            },
+          },
+        ) as HTMLButtonElement
+        refs.toggleBtn = btn
+        refs.rightWrap.append(btn)
+      }
+      if (bound && refs.toggleBtn) {
+        refs.toggleBtn.title = bound.enabled ? '停用' : '启用'
+        refs.toggleBtn.setAttribute('aria-label', `${bound.enabled ? '停用' : '启用'} ${refs.displayName}`)
+        refs.toggleBtn.replaceChildren(icon(bound.enabled ? ICONS.pause : ICONS.play, 18))
+      } else if (!bound && refs.toggleBtn) {
+        refs.toggleBtn.remove()
+        refs.toggleBtn = null
+      }
+    }
+
+    const syncControls = (): void => {
+      if (bulkMetaEl) bulkMetaEl.textContent = detailSummaryText()
+      if (bindings.size && !saving) cleared = null
+      if (clearBtn) clearBtn.disabled = saving || bindings.size === 0
+      if (undoBtn) undoBtn.style.display = cleared && !bindings.size && !saving ? '' : 'none'
+      if (bindAllBtn) bindAllBtn.disabled = filteredActivePool().length === 0
+      if (invertBtn) invertBtn.disabled = filteredActivePool().length === 0
+      if (errorSlot) {
+        if (saveError) errorSlot.replaceChildren(note(saveError, 'danger', { alert: true }))
+        else errorSlot.replaceChildren()
+      }
+    }
+
     const flush = async (): Promise<void> => {
       if (saving) return
       saving = true
       saveError = ''
-      updateBodyParts(false)
+      syncControls()
       renderHead()
       try {
         while (dirty) {
           dirty = false
-          await saveGroupSelections(group, bindings)
+          await saveProfileSelections(profile, bindings)
         }
       } catch (err) {
         saveError = apiErrorMessage(err)
@@ -255,14 +320,13 @@ export function renderNodeGroups(
       } finally {
         saving = false
         renderHead()
-        updateBodyParts(false)
+        syncControls()
       }
     }
 
-    const saveBindings = (rebuildPicker = true): void => {
+    const saveBindings = (): void => {
       dirty = true
-      if (rebuildPicker) updateBodyParts(true)
-      else updateBodyParts(false)
+      syncControls()
       renderHead()
       if (!saving) void trackSave(flush())
     }
@@ -271,12 +335,14 @@ export function renderNodeGroups(
       if (bindings.has(key)) return
       const nextPos = Math.max(-1, ...[...bindings.values()].map((b) => b.position)) + 1
       bindings.set(key, { position: nextPos, name_override: null, enabled: true })
-      saveBindings(true)
+      syncRowState(key)
+      saveBindings()
     }
 
     const unbind = (key: string): void => {
       if (!bindings.delete(key)) return
-      saveBindings(true)
+      syncRowState(key)
+      saveBindings()
     }
 
     const matchesFilter = (n: NodeItem): boolean => {
@@ -291,11 +357,10 @@ export function renderNodeGroups(
     /** 活跃可勾选节点池（供批量全选/反选） */
     const filteredActivePool = (): NodeItem[] => activePool.filter(matchesFilter)
 
-    /** 列表展示顺序：已勾选节点始终置顶（按绑定 position 升序），其余活跃节点排在下方 */
+    /** 稳定列表顺序：展开/载入时已选节点置顶，操作过程中位置固定不变 */
     const orderedPickerRows = (): { nodeKey: string; node: NodeItem | null; active: boolean }[] => {
-      const boundEntries = [...bindings.entries()].sort((a, b) => a[1].position - b[1].position)
       const top: { nodeKey: string; node: NodeItem | null; active: boolean }[] = []
-      for (const [key] of boundEntries) {
+      for (const key of pinnedOrder) {
         const item = nodeByKey.get(key) ?? null
         if (item) {
           if (!matchesFilter(item)) continue
@@ -306,38 +371,20 @@ export function renderNodeGroups(
       }
       const rest: { nodeKey: string; node: NodeItem | null; active: boolean }[] = []
       for (const n of activePool) {
-        if (bindings.has(n.node_key)) continue
+        if (pinnedSet.has(n.node_key)) continue
         if (!matchesFilter(n)) continue
         rest.push({ nodeKey: n.node_key, node: n, active: true })
       }
       return [...top, ...rest]
     }
 
-    const updateBodyParts = (rebuildPicker = true): void => {
-      if (!mountedBody || !pickerHost || !moreHost || !errorSlot) return
+    const rebuildPicker = (): void => {
+      if (!mountedBody || !pickerHost || !moreHost) return
       const prevScroll = pickerHost.scrollTop
-
-      if (bulkMetaEl) bulkMetaEl.textContent = detailSummaryText()
-      if (bindings.size && !saving) cleared = null
-      if (clearBtn) clearBtn.disabled = saving || bindings.size === 0
-      if (undoBtn) undoBtn.style.display = cleared && !bindings.size && !saving ? '' : 'none'
-
-      if (saveError) errorSlot.replaceChildren(note(saveError, 'danger', { alert: true }))
-      else errorSlot.replaceChildren()
+      syncControls()
 
       const rows = orderedPickerRows()
-      if (bindAllBtn) bindAllBtn.disabled = saving || filteredActivePool().length === 0
-      if (invertBtn) invertBtn.disabled = saving || filteredActivePool().length === 0
-
-      if (!rebuildPicker) {
-        for (const [key, fieldRefs] of pickerFields) {
-          fieldRefs.cb.disabled = saving
-          fieldRefs.input.disabled = saving || !bindings.has(key)
-        }
-        return
-      }
-
-      pickerFields.clear()
+      pickerRows.clear()
       const pickerNodes: Node[] = []
       if (rows.length === 0) {
         pickerNodes.push(
@@ -359,7 +406,7 @@ export function renderNodeGroups(
         const srcName = node ? (allSources.get(node.source_id) ?? '') : ''
 
         const cb = el('input', {
-          attrs: { type: 'checkbox', checked: Boolean(bound), disabled: saving },
+          attrs: { type: 'checkbox', checked: Boolean(bound) },
         }) as HTMLInputElement
         cb.checked = Boolean(bound)
         cb.addEventListener('change', () => {
@@ -372,8 +419,8 @@ export function renderNodeGroups(
           attrs: {
             type: 'text',
             placeholder: bound ? '别名' : '勾选后设别名',
-            disabled: !bound || saving,
-            'aria-label': `${displayName} 的组内覆盖名`,
+            disabled: !bound,
+            'aria-label': `${displayName} 的订阅别名`,
           },
         }) as HTMLInputElement
         overrideInput.value = bound?.name_override ?? ''
@@ -383,65 +430,49 @@ export function renderNodeGroups(
           const next = overrideInput.value.trim() || null
           if (next === current.name_override) return
           current.name_override = next
-          saveBindings(false)
+          saveBindings()
         })
 
-        pickerFields.set(nodeKey, { cb, input: overrideInput })
+        const offBadge = badge('已停用', 'default')
+        offBadge.hidden = !(bound && !bound.enabled)
 
-        const toggleEnabledBtn = bound
-          ? el(
-              'button',
-              {
-                class: 'icon-act pn-toggle-btn',
-                attrs: {
-                  type: 'button',
-                  title: bound.enabled ? '停用' : '启用',
-                  'aria-label': `${bound.enabled ? '停用' : '启用'} ${displayName}`,
-                  disabled: saving,
-                },
-                on: {
-                  click: () => {
-                    const current = bindings.get(nodeKey)
-                    if (!current) return
-                    current.enabled = !current.enabled
-                    saveBindings(true)
-                  },
-                },
-              },
-              icon(bound.enabled ? ICONS.pause : ICONS.play, 18),
-            )
-          : null
-
-        const rowClass = bound
-          ? bound.enabled
-            ? 'pn-row pn-row-bound'
-            : 'pn-row pn-row-bound pn-row-off'
-          : 'pn-row'
-
-        pickerNodes.push(
+        const rightWrap = el('div', { class: 'pn-row-right' }, overrideInput)
+        const rowEl = el(
+          'div',
+          { class: 'pn-row' },
           el(
-            'div',
-            { class: rowClass },
-            el(
-              'label',
-              {},
-              cb,
-              el('span', { class: 'pn-name', text: displayName }),
-              node ? protocolBadge(node.protocol) : null,
-              !active ? badge('不可用', 'warn') : null,
-              bound && !bound.enabled ? badge('已停用', 'default') : null,
-              srcName ? el('span', { class: 'pn-source muted text-2xs', text: srcName }) : null,
-            ),
-            el('div', { class: 'pn-row-right' }, overrideInput, toggleEnabledBtn),
+            'label',
+            {},
+            cb,
+            el('span', { class: 'pn-name', text: displayName }),
+            node ? protocolBadge(node.protocol) : null,
+            !active ? badge('不可用', 'warn') : null,
+            offBadge,
+            srcName ? el('span', { class: 'pn-source muted text-2xs', text: srcName }) : null,
           ),
+          rightWrap,
         )
+
+        pickerRows.set(nodeKey, {
+          rowEl,
+          cb,
+          input: overrideInput,
+          offBadge,
+          rightWrap,
+          toggleBtn: null,
+          displayName,
+        })
+        syncRowState(nodeKey)
+        pickerNodes.push(rowEl)
       }
       pickerHost.replaceChildren(...pickerNodes)
       if (prevScroll > 0) pickerHost.scrollTop = prevScroll
 
       const footerChildren: (Node | null)[] = [
         bulkMetaEl,
-        rows.length > visible ? el('span', { class: 'muted-45 text-2xs', text: `· 显示 ${visible} / ${rows.length}` }) : null,
+        rows.length > visible
+          ? el('span', { class: 'muted-45 text-2xs', text: `· 显示 ${visible} / ${rows.length}` })
+          : null,
         el('span', { class: 'spacer' }),
         rows.length > visible
           ? el('button', {
@@ -451,7 +482,7 @@ export function renderNodeGroups(
               on: {
                 click: () => {
                   visible += PICKER_PAGE
-                  updateBodyParts(true)
+                  rebuildPicker()
                 },
               },
             })
@@ -469,24 +500,29 @@ export function renderNodeGroups(
         clearBtn = null
         undoBtn = null
         pickerHost = null
-        pickerFields.clear()
+        pickerRows.clear()
         moreHost = null
         errorSlot = null
         bodyHost.replaceChildren()
         return
       }
       if (!mountedBody) {
+        pinnedOrder = [...bindings.entries()].sort((a, b) => a[1].position - b[1].position).map(([k]) => k)
+        pinnedSet = new Set(pinnedOrder)
+
         bulkMetaEl = el('span', { class: 'muted text-xs', attrs: { role: 'status' } })
         const changeSelection = (invert: boolean) => {
           let next = Math.max(-1, ...[...bindings.values()].map((b) => b.position)) + 1
           for (const n of filteredActivePool()) {
             if (!bindings.has(n.node_key)) {
               bindings.set(n.node_key, { position: next++, name_override: null, enabled: true })
+              syncRowState(n.node_key)
             } else if (invert) {
               bindings.delete(n.node_key)
+              syncRowState(n.node_key)
             }
           }
-          saveBindings(true)
+          saveBindings()
         }
         bindAllBtn = button({ label: '全选', variant: 'tonal', size: 'sm', onClick: () => changeSelection(false) })
         invertBtn = button({ label: '反选', size: 'sm', onClick: () => changeSelection(true) })
@@ -495,15 +531,17 @@ export function renderNodeGroups(
           size: 'sm',
           onClick: async () => {
             const ok = await confirmDialog({
-              title: `清空「${group.name}」？`,
+              title: `清空「${profile.name}」的节点？`,
               description: `移除全部 ${bindings.size} 个绑定，不影响节点池。`,
               confirmLabel: '清空',
               danger: true,
             })
             if (!ok) return
             cleared = bindings
+            const prevKeys = [...bindings.keys()]
             bindings = new Map()
-            saveBindings(true)
+            for (const k of prevKeys) syncRowState(k)
+            saveBindings()
           },
         })
         undoBtn = button({
@@ -512,7 +550,8 @@ export function renderNodeGroups(
           onClick: () => {
             if (!cleared || saving) return
             bindings = cleared
-            saveBindings(true)
+            for (const k of bindings.keys()) syncRowState(k)
+            saveBindings()
           },
         })
 
@@ -526,13 +565,13 @@ export function renderNodeGroups(
         sources.addEventListener('change', () => {
           sourceFilter = sources.value
           visible = PICKER_PAGE
-          updateBodyParts(true)
+          rebuildPicker()
         })
         const searchInput = textInput(search, '搜索节点')
         searchInput.addEventListener('input', () => {
           search = searchInput.value.trim()
           visible = PICKER_PAGE
-          updateBodyParts(true)
+          rebuildPicker()
         })
         const searchBox = el('div', { class: 'toolbar-search' }, searchInput)
 
@@ -558,29 +597,15 @@ export function renderNodeGroups(
         )
         bodyHost.replaceChildren(mountedBody)
       }
-      updateBodyParts(true)
+      rebuildPicker()
     }
 
     const toggle = (): void => {
       expanded = !expanded
-      if (expanded) view.expandedGroups.add(group.id)
-      else view.expandedGroups.delete(group.id)
+      if (expanded) view.expandedProfiles.add(profile.id)
+      else view.expandedProfiles.delete(profile.id)
       renderHead()
       mountOrUnmountBody()
-    }
-
-    const moveGroup = async (delta: number): Promise<void> => {
-      const targetIdx = indexInProfile + delta
-      if (targetIdx < 0 || targetIdx >= siblings.length) return
-      const orderedIds = siblings.map((g) => g.id)
-      const [moved] = orderedIds.splice(indexInProfile, 1)
-      orderedIds.splice(targetIdx, 0, moved)
-      try {
-        await api.put('/api/node-groups/reorder', { profile_id: group.profile_id, group_ids: orderedIds })
-        await reload()
-      } catch (err) {
-        toast(apiErrorMessage(err), 'danger')
-      }
     }
 
     const renderHead = (): void => {
@@ -609,8 +634,8 @@ export function renderNodeGroups(
         el(
           'div',
           { class: 'row-wrap group-summary-main' },
-          el('strong', { text: group.name }),
-          el('span', { class: 'badge badge-primary' }, icon(ICONS.link, 13), el('span', { text: group.profile_name })),
+          el('strong', { text: profile.name }),
+          !profile.enabled ? badge('停用', 'danger') : null,
           badge(`${count} 节点`, count > 0 ? 'ok' : 'warn'),
         ),
       )
@@ -618,44 +643,12 @@ export function renderNodeGroups(
       const actions = el(
         'div',
         { class: 'group-head-actions' },
-        siblings.length > 1
-          ? el(
-              'button',
-              {
-                class: 'icon-act',
-                attrs: {
-                  type: 'button',
-                  title: '上移分组',
-                  'aria-label': `上移 ${group.name}`,
-                  disabled: indexInProfile === 0,
-                },
-                on: { click: () => void moveGroup(-1) },
-              },
-              icon(ICONS.arrowUp, 18),
-            )
-          : null,
-        siblings.length > 1
-          ? el(
-              'button',
-              {
-                class: 'icon-act',
-                attrs: {
-                  type: 'button',
-                  title: '下移分组',
-                  'aria-label': `下移 ${group.name}`,
-                  disabled: indexInProfile === siblings.length - 1,
-                },
-                on: { click: () => void moveGroup(1) },
-              },
-              icon(ICONS.arrowDown, 18),
-            )
-          : null,
         el(
           'button',
           {
             class: 'icon-act',
-            attrs: { type: 'button', title: '编辑分组', 'aria-label': `编辑 ${group.name}` },
-            on: { click: () => openGroupEditor(group) },
+            attrs: { type: 'button', title: '编辑订阅', 'aria-label': `编辑 ${profile.name}` },
+            on: { click: () => openProfileEditor(profile) },
           },
           icon(ICONS.edit, 18),
         ),
@@ -663,21 +656,21 @@ export function renderNodeGroups(
           'button',
           {
             class: 'icon-act icon-act-danger',
-            attrs: { type: 'button', title: '删除分组', 'aria-label': `删除 ${group.name}` },
+            attrs: { type: 'button', title: '删除订阅', 'aria-label': `删除 ${profile.name}` },
             on: {
               click: async () => {
                 const confirmed = await confirmDialog({
-                  title: `删除分组「${group.name}」？`,
-                  description: '仅解除分组绑定，不影响节点池。',
+                  title: `删除订阅「${profile.name}」？`,
+                  description: '关联的节点绑定将一并删除。',
                   confirmLabel: '删除',
                   danger: true,
                 })
                 if (!confirmed) return
                 try {
-                  await api.del(`/api/node-groups/${group.id}`)
-                  view.expandedGroups.delete(group.id)
-                  if (view.sortGroupId === group.id) view.sortGroupId = null
-                  toast('分组已删除', 'success')
+                  await api.del(`/api/profiles/${profile.id}`)
+                  view.expandedProfiles.delete(profile.id)
+                  if (view.sortProfileId === profile.id) view.sortProfileId = null
+                  toast('订阅已删除', 'success')
                   await reload()
                 } catch (err) {
                   toast(apiErrorMessage(err), 'danger')
@@ -692,117 +685,42 @@ export function renderNodeGroups(
       summaryHost.replaceChildren(summaryTrigger, actions)
     }
 
-    cardHost.append(summaryHost, bodyHost)
     renderHead()
     mountOrUnmountBody()
+    cardHost.append(summaryHost, bodyHost)
     return cardHost
   }
 
-  const getVisibleGroups = (): NodeGroupBundle[] =>
-    groups
-      .filter((g) => view.profileId === 'all' || g.profile_id === view.profileId)
-      .sort((a, b) => {
-        const order = state.profiles.map((p) => p.id)
-        const pa = order.indexOf(a.profile_id)
-        const pb = order.indexOf(b.profile_id)
-        if (pa !== pb) return (pa < 0 ? 9999 : pa) - (pb < 0 ? 9999 : pb)
-        return a.position - b.position || a.id - b.id
-      })
-
-  const renderBindMode = (): void => {
+  const renderManageMode = (): void => {
     disposeCanvasSortable()
+    toolbarCount.textContent = `共 ${profiles.length} 个订阅`
     if (!hasProfiles) {
-      toolbarCount.textContent = ''
       contentHost.replaceChildren(
         el(
           'div',
           { class: 'empty' },
           el('strong', { text: '暂无订阅' }),
-          el('span', { text: '请先创建订阅' }),
-          el('button', {
-            class: 'btn btn-primary btn-sm',
-            text: '去创建',
-            attrs: { type: 'button' },
-            on: { click: () => navigate('subscriptions') },
-          }),
+          el('span', { text: '点击「新建订阅」开始' }),
         ),
       )
       return
     }
-
-    const visibleGroups = getVisibleGroups()
-    toolbarCount.textContent = `共 ${visibleGroups.length} 个分组`
-
-    if (visibleGroups.length === 0) {
-      contentHost.replaceChildren(
-        el(
-          'div',
-          { class: 'empty' },
-          el('strong', { text: '暂无分组' }),
-          el('span', { text: '点击「新建分组」开始' }),
-        ),
-      )
-      return
-    }
-
-    const byProfile = new Map<number, NodeGroupBundle[]>()
-    for (const g of visibleGroups) {
-      const arr = byProfile.get(g.profile_id) ?? []
-      arr.push(g)
-      byProfile.set(g.profile_id, arr)
-    }
-
-    const sections: Node[] = []
-    const showSectionHeader = view.profileId === 'all' && byProfile.size > 1
-    for (const [pid, siblings] of byProfile) {
-      const profileName = state.profiles.find((p) => p.id === pid)?.name ?? siblings[0]?.profile_name ?? `订阅 #${pid}`
-      const cards = siblings.map((g, idx) => createGroupCard(g, idx, siblings))
-      if (showSectionHeader) {
-        sections.push(
-          el(
-            'div',
-            { class: 'ng-profile-section' },
-            el(
-              'div',
-              { class: 'ng-profile-heading' },
-              el('span', { class: 'label-text', text: profileName }),
-              el('span', { class: 'muted-45 text-2xs', text: `${siblings.length} 个分组` }),
-            ),
-            el('div', { class: 'stack' }, ...cards),
-          ),
-        )
-      } else {
-        sections.push(...cards)
-      }
-    }
-    contentHost.replaceChildren(...sections)
+    contentHost.replaceChildren(...profiles.map((p) => createProfileCard(p)))
   }
 
   // -------------------------------------------------------------------------
-  // 模式二：MD3 节点排序画布（参考 SubBoost-Worker-Lite）
+  // 模式二：MD3 节点排序画布
   // -------------------------------------------------------------------------
   const renderSortCanvasMode = (): void => {
     disposeCanvasSortable()
     if (!hasProfiles) {
-      renderBindMode()
+      renderManageMode()
       return
     }
-    const visibleGroups = getVisibleGroups()
-    toolbarCount.textContent = `共 ${visibleGroups.length} 个分组`
-    if (visibleGroups.length === 0) {
-      contentHost.replaceChildren(
-        el(
-          'div',
-          { class: 'empty' },
-          el('strong', { text: '暂无分组' }),
-          el('span', { text: '先新建分组并绑定节点' }),
-        ),
-      )
-      return
-    }
+    toolbarCount.textContent = `共 ${profiles.length} 个订阅`
 
-    let selectedGroup = visibleGroups.find((g) => g.id === view.sortGroupId) ?? visibleGroups[0]
-    view.sortGroupId = selectedGroup.id
+    let selectedProfile = profiles.find((p) => p.id === view.sortProfileId) ?? profiles[0]
+    view.sortProfileId = selectedProfile.id
 
     let columns: GridColumns = readGridColumns()
     let autoFill = readAutoFill()
@@ -814,7 +732,7 @@ export function renderNodeGroups(
     let overKey: string | null = null
 
     let bindings = new Map<string, BindingMeta>(
-      selectedGroup.nodes.map((n, i) => [
+      (selectedProfile.nodes ?? []).map((n, i) => [
         n.node_key,
         { position: n.position ?? i, name_override: n.name_override, enabled: n.enabled !== 0 },
       ]),
@@ -841,7 +759,7 @@ export function renderNodeGroups(
       try {
         while (dirty) {
           dirty = false
-          await saveGroupSelections(selectedGroup, bindings)
+          await saveProfileSelections(selectedProfile, bindings)
         }
         errorHost.replaceChildren()
         syncStatus()
@@ -874,9 +792,7 @@ export function renderNodeGroups(
         const lockNote = lockedCount > 0 ? ` · 已锁定 ${lockedCount} 个` : ''
         statusEl.textContent = `共 ${total} 个节点${lockNote}`
       }
-      modeHintEl.textContent = autoFill
-        ? '拖动让位 · 轻点锁定'
-        : '拖动互换 · 轻点锁定'
+      modeHintEl.textContent = autoFill ? '拖动让位 · 轻点锁定' : '拖动互换 · 轻点锁定'
     }
 
     const syncOverHighlight = (nextOver: string | null): void => {
@@ -933,16 +849,16 @@ export function renderNodeGroups(
           el(
             'div',
             { class: 'empty' },
-            el('strong', { text: '分组暂无节点' }),
-            el('span', { text: '先在「节点绑定」勾选节点' }),
+            el('strong', { text: '订阅暂无节点' }),
+            el('span', { text: '先在「节点管理」勾选节点' }),
             el('button', {
               class: 'btn btn-tonal btn-sm',
-              text: '去绑定',
+              text: '去选择',
               attrs: { type: 'button' },
               on: {
                 click: () => {
-                  view.expandedGroups.add(selectedGroup.id)
-                  view.mode = 'bind'
+                  view.expandedProfiles.add(selectedProfile.id)
+                  view.mode = 'manage'
                   syncModeSegmented()
                   renderActiveMode()
                 },
@@ -972,7 +888,7 @@ export function renderNodeGroups(
       const orderIndex = new Map(fullOrder.map((k, i) => [k, i]))
       const grid = el('div', {
         class: `canvas-grid canvas-cols-${columns}`,
-        attrs: { role: 'list', 'aria-label': `${selectedGroup.name} 节点排序画布` },
+        attrs: { role: 'list', 'aria-label': `${selectedProfile.name} 节点排序画布` },
       })
 
       for (const key of visibleKeys) {
@@ -1026,6 +942,7 @@ export function renderNodeGroups(
             !meta.enabled ? badge('停用', 'default') : null,
           ),
         )
+
         grid.append(cardEl)
       }
 
@@ -1049,41 +966,39 @@ export function renderNodeGroups(
       })
     }
 
-    // 分组选择器
-    const groupSelector =
-      visibleGroups.length <= 5
+    const profileSelector =
+      profiles.length <= 5
         ? segmented(
-            visibleGroups.map((g) => ({
-              value: String(g.id),
-              label: view.profileId === 'all' && state.profiles.length > 1 ? `${g.profile_name} · ${g.name}` : g.name,
+            profiles.map((p) => ({
+              value: String(p.id),
+              label: p.name,
             })),
-            String(selectedGroup.id),
+            String(selectedProfile.id),
             (val) => {
-              view.sortGroupId = Number(val)
+              view.sortProfileId = Number(val)
               renderSortCanvasMode()
             },
-            '选择要排序的节点分组',
+            '选择要排序的订阅',
           )
         : (() => {
             const sel = el(
               'select',
-              { class: 'select', attrs: { 'aria-label': '选择要排序的节点分组' } },
-              ...visibleGroups.map((g) =>
+              { class: 'select', attrs: { 'aria-label': '选择要排序的订阅' } },
+              ...profiles.map((p) =>
                 el('option', {
-                  text: view.profileId === 'all' && state.profiles.length > 1 ? `${g.profile_name} · ${g.name}` : g.name,
-                  attrs: { value: String(g.id) },
+                  text: p.name,
+                  attrs: { value: String(p.id) },
                 }),
               ),
             ) as HTMLSelectElement
-            sel.value = String(selectedGroup.id)
+            sel.value = String(selectedProfile.id)
             sel.addEventListener('change', () => {
-              view.sortGroupId = Number(sel.value)
+              view.sortProfileId = Number(sel.value)
               renderSortCanvasMode()
             })
             return sel
           })()
 
-    // 列数分段器（3/4/5 列）
     const colSegmented = segmented(
       COLUMN_PRESETS.map((c) => ({ value: String(c), label: `${c} 列` })),
       String(columns),
@@ -1122,7 +1037,7 @@ export function renderNodeGroups(
       size: 'sm',
       onClick: async () => {
         const confirmed = await confirmDialog({
-          title: `重置「${selectedGroup.name}」顺序？`,
+          title: `重置「${selectedProfile.name}」顺序？`,
           description: '未锁定节点恢复默认顺序。',
           confirmLabel: '重置',
         })
@@ -1167,7 +1082,7 @@ export function renderNodeGroups(
     const canvasControls = el(
       'div',
       { class: 'canvas-panel' },
-      el('div', { class: 'toolbar' }, groupSelector, el('span', { class: 'spacer' }), colSegmented),
+      el('div', { class: 'toolbar' }, profileSelector, el('span', { class: 'spacer' }), colSegmented),
       el(
         'div',
         { class: 'toolbar' },
@@ -1186,24 +1101,12 @@ export function renderNodeGroups(
 
   const renderActiveMode = (): void => {
     if (view.mode === 'sort') renderSortCanvasMode()
-    else renderBindMode()
+    else renderManageMode()
   }
 
-  const profileFilter = el(
-    'select',
-    { class: 'select', attrs: { 'aria-label': '按订阅筛选', disabled: !hasProfiles } },
-    el('option', { text: '全部订阅', attrs: { value: 'all' } }),
-    ...state.profiles.map((p) => el('option', { text: p.name, attrs: { value: String(p.id) } })),
-  ) as HTMLSelectElement
-  profileFilter.value = String(view.profileId)
-  profileFilter.addEventListener('change', () => {
-    view.profileId = profileFilter.value === 'all' ? 'all' : Number(profileFilter.value)
-    renderActiveMode()
-  })
-
-  const modeSeg = segmented<'bind' | 'sort'>(
+  const modeSeg = segmented<'manage' | 'sort'>(
     [
-      { value: 'bind', label: '节点绑定' },
+      { value: 'manage', label: '节点管理' },
       { value: 'sort', label: '排序画布' },
     ],
     view.mode,
@@ -1211,27 +1114,25 @@ export function renderNodeGroups(
       view.mode = next
       renderActiveMode()
     },
-    '节点分组工作模式',
+    '订阅管理工作模式',
   )
 
   const syncModeSegmented = (): void => {
     const tabs = modeSeg.querySelectorAll<HTMLButtonElement>('button[role="tab"]')
-    tabs[0]?.setAttribute('aria-selected', view.mode === 'bind' ? 'true' : 'false')
+    tabs[0]?.setAttribute('aria-selected', view.mode === 'manage' ? 'true' : 'false')
     tabs[1]?.setAttribute('aria-selected', view.mode === 'sort' ? 'true' : 'false')
   }
 
   const addButton = button({
-    label: '新建分组',
+    label: '新建订阅',
     variant: 'primary',
     iconPath: ICONS.plus,
-    disabled: !hasProfiles,
-    onClick: () => openGroupEditor(null),
+    onClick: () => openProfileEditor(null),
   })
 
   const toolbar = el(
     'div',
     { class: 'toolbar' },
-    profileFilter,
     modeSeg,
     el('span', { class: 'spacer' }),
     toolbarCount,
@@ -1241,7 +1142,7 @@ export function renderNodeGroups(
   return el(
     'div',
     { class: 'stack' },
-    card('节点分组', el('div', { class: 'stack' }, hasProfiles ? toolbar : null, contentHost), undefined, {
+    card('订阅管理', el('div', { class: 'stack' }, hasProfiles ? toolbar : null, contentHost), undefined, {
       action: addButton,
     }),
   )

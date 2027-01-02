@@ -114,45 +114,68 @@ export function renderNodes(
 
     const wanted = new Set(nodeKeys)
     const targets = view.nodes.filter((n) => wanted.has(n.node_key))
-    const lines: Node[] = [
-      el('div', { class: 'cleanup-targets muted text-xs' },
-        ...targets.map((n) => el('div', { text: `${n.display_name ?? n.name} · ${sourceName(n.source_id)} · ${n.server}:${n.port}` })),
-      ),
-    ]
-    if (preview.profiles.length === 0) {
-      lines.push(el('div', { class: 'muted text-sm', text: '这些节点当前没有被任何订阅或节点分组引用。' }))
-    }
-    for (const profile of preview.profiles) {
-      lines.push(
+    const targetList = el(
+      'div',
+      { class: 'list cleanup-targets' },
+      ...targets.map((n) =>
         el(
           'div',
-          { class: 'list-item' },
-          el(
-            'div',
-            { class: 'list-item-main' },
-            el('strong', { text: profile.name }),
-            el('span', {
-              class: 'muted text-xs',
-              text: action === 'disable' ? '引用这些节点的分组将保留绑定' : `移除 ${profile.removed_nodes} 个节点${
-                profile.emptied_groups.length > 0 ? ` · 分组将变空：${profile.emptied_groups.join('、')}` : ''
-              }`,
-            }),
-          ),
+          { class: 'cleanup-target-row' },
+          el('div', { class: 'cleanup-target-name', text: n.display_name ?? n.name }),
+          el('div', {
+            class: 'cleanup-target-meta muted text-2xs mono',
+            text: `${n.server}:${n.port} · ${sourceName(n.source_id)}`,
+          }),
         ),
-      )
-    }
+      ),
+    )
+
+    const affectedSection =
+      preview.profiles.length > 0
+        ? el(
+            'div',
+            { class: 'stack-sm' },
+            el('div', { class: 'text-xs muted', text: `受影响的订阅（${preview.profiles.length}）` }),
+            el(
+              'div',
+              { class: 'list' },
+              ...preview.profiles.map((profile) =>
+                el(
+                  'div',
+                  { class: 'list-item' },
+                  el(
+                    'div',
+                    { class: 'list-item-main' },
+                    el('strong', { text: profile.name }),
+                    el('span', {
+                      class: 'muted text-xs',
+                      text:
+                        action === 'disable'
+                          ? '将保留订阅绑定，停用期间不输出这些节点'
+                          : `移除 ${profile.removed_nodes} 个节点${profile.remaining_nodes === 0 ? ' · 该订阅将变为空订阅' : ''}`,
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          )
+        : null
+
+    const summaryText =
+      action === 'delete'
+        ? preview.removed_bindings > 0
+          ? `将删除 ${preview.will_delete_nodes} 个节点，并移除 ${preview.removed_bindings} 处订阅绑定。`
+          : `将删除 ${preview.will_delete_nodes} 个节点，当前未被任何订阅引用。`
+        : preview.profiles.length > 0
+          ? `将停用 ${targets.length} 个节点，重新启用后原订阅会自动恢复。`
+          : `将停用 ${targets.length} 个节点，当前未被任何订阅引用。`
 
     const body = el(
       'div',
       { class: 'stack' },
-      note(
-        action === 'delete'
-          ? `将删除 ${preview.will_delete_nodes} 个节点，并清理 ${preview.removed_bindings} 处绑定。`
-          : `将停用 ${targets.length} 个节点。重新启用后，原有分组将恢复使用这些节点。`,
-        'warning',
-        { alert: true },
-      ),
-      el('div', { class: 'list' }, ...lines),
+      note(summaryText, 'warning', { alert: true }),
+      targetList,
+      affectedSection,
     )
 
     openDialog({
@@ -167,7 +190,13 @@ export function renderNodes(
           onClick: async () => {
             try {
               const res = await api.post<ImpactPreview>('/api/cleanup', { action, node_keys: nodeKeys })
-              toast(`已处理 ${res.affected_profile_ids?.length ?? 0} 个订阅`, 'success')
+              const count = action === 'delete' ? (res.will_delete_nodes || targets.length) : targets.length
+              const affected = res.affected_profile_ids?.length ?? 0
+              const verb = action === 'delete' ? '已删除' : '已停用'
+              toast(
+                affected > 0 ? `${verb} ${count} 个节点，并更新 ${affected} 个订阅` : `${verb} ${count} 个节点`,
+                'success',
+              )
               view.selected.clear()
               await reload()
             } catch (err) {
@@ -181,22 +210,59 @@ export function renderNodes(
   }
 
   const selectionSummary = el('span', { class: 'text-xs muted', attrs: { role: 'status' } })
-  const clearChoice = button({
-    label: '清空', variant: 'quiet', size: 'sm',
+  const selectAllBtn = button({
+    label: '全选',
+    variant: 'tonal',
+    size: 'sm',
+    onClick: () => {
+      for (const n of filtered()) view.selected.add(n.node_key)
+      rerenderList()
+    },
+  })
+  const invertBtn = button({
+    label: '反选',
+    size: 'sm',
+    onClick: () => {
+      for (const n of filtered()) {
+        if (view.selected.has(n.node_key)) view.selected.delete(n.node_key)
+        else view.selected.add(n.node_key)
+      }
+      rerenderList()
+    },
+  })
+  const clearBtn = button({
+    label: '清空',
+    size: 'sm',
     onClick: () => {
       view.selected.clear()
       rerenderList()
     },
   })
-  const selectionBar = el('div', { class: 'row-wrap selection-bar', attrs: { hidden: true } }, selectionSummary, clearChoice)
+  const disableBtn = button({
+    label: '停用',
+    size: 'sm',
+    onClick: () => void runCleanup('disable', [...view.selected]),
+  })
+  const deleteBtn = button({
+    label: '删除',
+    variant: 'danger',
+    size: 'sm',
+    onClick: () => void runCleanup('delete', [...view.selected]),
+  })
+
   const updateSelection = (rows: NodeItem[]) => {
     const count = view.selected.size
-    selectionBar.hidden = count === 0
     if (count > 0) {
       const hidden = count - rows.slice(0, view.visible).filter((n) => view.selected.has(n.node_key)).length
       selectionSummary.textContent = `已选 ${count} 个${hidden ? `（含当前筛选外 ${hidden} 个）` : ''}`
+    } else {
+      selectionSummary.textContent = ''
     }
-    for (const btn of toolbar.querySelectorAll('button')) btn.disabled = !count
+    selectAllBtn.disabled = rows.length === 0
+    invertBtn.disabled = rows.length === 0
+    clearBtn.disabled = count === 0
+    disableBtn.disabled = count === 0
+    deleteBtn.disabled = count === 0
   }
 
   const rerenderList = () => {
@@ -320,36 +386,28 @@ export function renderNodes(
     onClick: openImport,
   })
 
-  const toolbar = el(
+  const filterToolbar = el(
     'div',
     { class: 'toolbar' },
     el('div', { class: 'toolbar-search' }, searchInput),
     protocolSelect,
     statusSelect,
     sourceSelect,
-    el(
-      'div',
-      { class: 'toolbar-actions' },
-      el('button', {
-        class: 'btn',
-        text: '停用',
-        attrs: { type: 'button' },
-        on: { click: () => runCleanup('disable', [...view.selected]) },
-      }),
-      el('button', {
-        class: 'btn btn-danger',
-        text: '删除',
-        attrs: { type: 'button' },
-        on: { click: () => runCleanup('delete', [...view.selected]) },
-      }),
-    ),
+  )
+
+  const actionToolbar = el(
+    'div',
+    { class: 'toolbar nodes-action-bar' },
+    el('div', { class: 'nodes-action-buttons' }, selectAllBtn, invertBtn, clearBtn, disableBtn, deleteBtn),
+    el('span', { class: 'spacer' }),
+    selectionSummary,
   )
 
   rerenderList()
   return el(
     'div',
     { class: 'stack' },
-    card('节点池', el('div', { class: 'stack' }, toolbar, selectionBar, listHost), undefined, {
+    card('节点池', el('div', { class: 'stack' }, filterToolbar, actionToolbar, listHost), undefined, {
       action: importButton,
     }),
   )

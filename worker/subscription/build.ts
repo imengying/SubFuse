@@ -4,7 +4,7 @@
 import type { Env } from '../env'
 import { open, type MasterKey } from '../crypto'
 import {
-  listNodeGroups,
+  listProfileNodes,
   listSources,
   type ProfileBundle,
 } from '../db'
@@ -97,7 +97,7 @@ export interface PreparedPlan {
 }
 
 /**
- * 从该订阅的节点分组汇总有效节点与分组顺序（订阅与预览共用，确保输出完全一致）。
+ * 汇总该订阅的有效节点与顺序（订阅输出、预览与预生成共用，确保结果一致）。
  */
 export async function prepareProfilePlan(
   env: Env,
@@ -106,42 +106,26 @@ export async function prepareProfilePlan(
   profileName: string,
   target: string,
 ): Promise<PreparedPlan | null> {
-  const nodeGroups = await listNodeGroups(env, profileId)
-  if (nodeGroups.length === 0) return null
+  const profileNodes = await listProfileNodes(env, profileId)
+  if (profileNodes.length === 0) return null
 
-  const keys = new Set<string>()
-  for (const group of nodeGroups) {
-    for (const m of group.nodes) if (m.enabled) keys.add(m.node_key)
-  }
-  const loaded = await loadNodesByKeys(env, masterKey, [...keys])
+  const enabledRows = profileNodes.filter((m) => m.enabled === 1)
+  if (enabledRows.length === 0) return null
+
+  const loaded = await loadNodesByKeys(env, masterKey, enabledRows.map((m) => m.node_key))
   if (!loaded.length) return null
   const byKey = new Map(loaded.map((node) => [node.node_key, node]))
 
-  // 一条物理节点只解密一次。不同组的覆盖名独立，相同输出名复用一份代理定义。
   const nodes: LoadedNode[] = []
   const selections: PreparedPlan['selections'] = []
-  const groups: ResolvedGroupInput[] = []
-  const aliases = new Map<string, Map<string, string>>()
-  for (const group of nodeGroups) {
-    const members: string[] = []
-    for (const m of group.nodes) {
-      const node = byKey.get(m.node_key)
-      if (!node || !m.enabled) continue
-      const name = m.name_override || String(node.ir.name)
-      const names = aliases.get(m.node_key) ?? new Map<string, string>()
-      let id = names.get(name)
-      if (!id) {
-        id = names.size ? `${m.node_key}:${names.size}` : m.node_key
-        names.set(name, id)
-        aliases.set(m.node_key, names)
-        nodes.push({ ...node, node_key: id })
-        selections.push({ node_key: id, position: selections.length, name_override: m.name_override })
-      }
-      members.push(id)
-    }
-    if (members.length) groups.push({ id: group.id, name: group.name, position: group.position, members })
+  for (const m of enabledRows) {
+    const node = byKey.get(m.node_key)
+    if (!node) continue
+    nodes.push(node)
+    selections.push({ node_key: m.node_key, position: selections.length, name_override: m.name_override })
   }
-  return { profile: { name: profileName, target }, nodes, selections, groups }
+  if (!selections.length) return null
+  return { profile: { name: profileName, target }, nodes, selections, groups: [] }
 }
 
 /** 执行一次完整渲染（含解密与 WASM 渲染）。 */

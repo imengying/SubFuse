@@ -101,7 +101,6 @@ const SAMPLE_URI_SUB = [
 let sourceId = 0
 let profileId = 0
 let profileToken = ''
-let defaultGroupId = 0
 let nodeKeys: string[] = []
 
 describe('SubFuse Worker 集成链路', () => {
@@ -198,7 +197,7 @@ describe('SubFuse Worker 集成链路', () => {
     await res.arrayBuffer()
   })
 
-  test('创建空 Profile 并通过节点分组绑定节点', async () => {
+  test('创建空 Profile 并直接绑定节点', async () => {
     const res = await call('/api/profiles', {
       method: 'POST',
       body: JSON.stringify({ name: '我的订阅' }),
@@ -210,31 +209,18 @@ describe('SubFuse Worker 集成链路', () => {
     const list = await json(await call('/api/profiles'))
     const found = (list.profiles as Json[]).find((p) => p.id === profileId)
     expect(found).toBeTruthy()
-    expect(found?.group_count).toBe(0)
     expect(found?.node_count).toBe(0)
+    expect(found?.nodes).toEqual([])
     profileToken = String(found?.token ?? '')
 
-    const group1 = await call('/api/node-groups', {
-      method: 'POST',
+    const bindRes = await call(`/api/profiles/${profileId}`, {
+      method: 'PUT',
       body: JSON.stringify({
-        profile_id: profileId,
-        name: '全部节点',
         selections: nodeKeys.map((key, index) => ({ node_key: key, position: index })),
       }),
     })
-    expect(group1.status).toBe(201)
-    defaultGroupId = (await json(group1)).id
-
-    const group2 = await call('/api/node-groups', {
-      method: 'POST',
-      body: JSON.stringify({
-        profile_id: profileId,
-        name: '优选单点',
-        selections: [{ node_key: nodeKeys[0], position: 0 }],
-      }),
-    })
-    expect(group2.status).toBe(201)
-    await group2.arrayBuffer()
+    expect(bindRes.status).toBe(200)
+    await bindRes.arrayBuffer()
   })
 
   test('/<token> 默认输出 mihomo YAML 与全套响应头', async () => {
@@ -254,7 +240,7 @@ describe('SubFuse Worker 集成链路', () => {
     expect(body).toContain('  - name: HK Node\n    type: vless\n')
     expect(body).toContain('\n\n  - name: JP Node\n    type: trojan\n')
     expect(body).toContain('proxy-groups:')
-    expect(body).toContain('全部节点')
+    expect(body).toContain('name: 选择')
 
     // 304：相同 ETag
     const again = await call(`/${profileToken}`, {
@@ -423,7 +409,7 @@ describe('SubFuse Worker 集成链路', () => {
     expect(previewBody.will_delete_nodes).toBe(1)
     expect(previewBody.profiles.length).toBe(1)
     expect(previewBody.profiles[0].removed_nodes).toBe(1)
-    expect(previewBody.profiles[0].emptied_groups).toContain('优选单点')
+    expect(previewBody.profiles[0].remaining_nodes).toBe(2)
 
     const before = (await json(await call(`/api/profiles`))).profiles.find((p: Json) => p.id === profileId)
     const cleanup = await call('/api/cleanup', {
@@ -506,7 +492,12 @@ describe('SubFuse Worker 集成链路', () => {
     expect(row?.userinfo_expire).toBe(1893456000)
     expect(row?.last_success_at).toBeGreaterThan(0)
     expect(row?.url_enc).toBeUndefined()
+    expect(row?.url).toBe(remoteUrl)
     expect(row?.has_url).toBe(true)
+    const stateRes = await json(await call('/api/state'))
+    const stateRow = (stateRes.sources as Json[]).find((s) => s.id === remoteId)
+    expect(stateRow?.url).toBe(remoteUrl)
+    expect(stateRow?.url_enc).toBeUndefined()
 
     // 审计表落成功记录（首次拉取新增 3 个节点）
     const db = await mf.getD1Database('DB')
@@ -527,7 +518,7 @@ describe('SubFuse Worker 集成链路', () => {
 
     // 把远端源节点绑定到订阅，再模拟上游端口变化触发「别名继承」（验证外键顺序与绑定迁移）
     const remoteNodes = (await json(await call(`/api/nodes?sourceId=${remoteId}`))).nodes as Json[]
-    const bindRes = await call(`/api/node-groups/${defaultGroupId}`, {
+    const bindRes = await call(`/api/profiles/${profileId}`, {
       method: 'PUT',
       body: JSON.stringify({
         selections: remoteNodes.map((n, index) => ({ node_key: n.node_key, position: index })),
@@ -576,7 +567,12 @@ describe('SubFuse Worker 集成链路', () => {
         })
       }
       if (request.url === 'https://cdn.example.com/final.txt') {
-        return new Response(SAMPLE_URI_SUB, { status: 200, headers: { 'content-type': 'text/plain' } })
+        const withInfoNodes = [
+          'trojan://dummy@127.0.0.1:443#剩余流量：218.52 GB',
+          'trojan://dummy@127.0.0.1:443#套餐到期：2027-01-27',
+          SAMPLE_URI_SUB,
+        ].join('\n')
+        return new Response(withInfoNodes, { status: 200, headers: { 'content-type': 'text/plain' } })
       }
       if (request.url === 'https://waf.example.com/sub') {
         return new Response('<html><title>Just a moment...</title></html>', {
@@ -597,6 +593,8 @@ describe('SubFuse Worker 集成链路', () => {
     expect(redirRes.status).toBe(201)
     const redir = await json(redirRes)
     expect(redir.refresh?.ok).toBe(true)
+    expect(redir.refresh?.stats?.added).toBe(3)
+    expect(redir.refresh?.stats?.warnings).toBe(0)
 
     const sources = await json(await call('/api/sources'))
     const redirRow = (sources.sources as Json[]).find((s) => s.id === redir.id)

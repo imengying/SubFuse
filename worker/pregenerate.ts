@@ -30,18 +30,7 @@ export async function pregenerateProfile(
 
   const variant = variantKey(DEFAULT_SUBSCRIPTION_TARGET)
   const started = Date.now()
-  const bundle = {
-    id: row.id,
-    name: row.name,
-    token: '',
-    enabled: row.enabled === 1,
-    revision: row.revision,
-    sort_order: row.sort_order,
-    group_count: 0,
-    node_count: 0,
-    created_at: row.created_at,
-    updated_at: row.updated_at,
-  }
+  const bundle = { id: row.id, name: row.name }
 
   const built = await buildRender(env, masterKey, bundle, DEFAULT_SUBSCRIPTION_TARGET)
   const ms = Date.now() - started

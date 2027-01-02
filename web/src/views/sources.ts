@@ -28,8 +28,8 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
     let enabled = source ? source.enabled === 1 : true
     const nameInput = textInput(source?.name ?? '', '源名称')
     const urlInput = textInput(
-      '',
-      source?.has_url ? '留空表示不修改现有地址' : 'https://example.com/api/v1/client/subscribe?token=...',
+      source?.url ?? '',
+      'https://example.com/api/v1/client/subscribe?token=...',
     )
     urlInput.type = 'url'
     const intervalInput = el('input', {
@@ -108,8 +108,8 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
               return false
             }
             const nextUrl = urlInput.value.trim()
-            if (!source && kind === 'remote' && !nextUrl) {
-              errorHost.append(note('远端源必须填写上游地址', 'danger', { alert: true }))
+            if (kind === 'remote' && !nextUrl && (!source || Boolean(source.url))) {
+              errorHost.append(note('远端源必须填写订阅地址', 'danger', { alert: true }))
               return false
             }
             try {
@@ -264,6 +264,9 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
         'div',
         { class: 'list-item-main' },
         meta,
+        source.kind === 'remote' && source.url
+          ? el('div', { class: 'source-url mono break-all', text: source.url })
+          : null,
         el('span', { class: 'muted-45 text-xs break-words', text: detail }),
         usage ? usageLine(usage) : null,
         source.last_error ? el('span', { class: 'health-err break-words', text: `错误：${source.last_error}` }) : null,

@@ -69,12 +69,12 @@ async function source(content: string) {
   return { id, path, refresh, nodes, key: (await nodes())[0].node_key as string }
 }
 
-async function bind(keys: string[], name = 'Room') {
-  const { id } = await api('/api/profiles', { name: '订阅' })
-  const group = await api('/api/node-groups', { profile_id: id, name, selections: keys.map((node_key) => ({ node_key })) })
+async function bind(keys: string[], name = '订阅') {
+  const { id } = await api('/api/profiles', { name, selections: keys.map((node_key, position) => ({ node_key, position })) })
   const profile = (await api('/api/profiles')).profiles.find((p: any) => p.id === id)
   return {
-    id, gid: group.id,
+    id,
+    path: `/api/profiles/${id}`,
     sub: (target = 'mihomo') => request(`/${profile.token}?target=${target}`),
     preview: (target = 'mihomo') => api(`/api/profiles/${id}/preview`, { target }),
   }
@@ -172,35 +172,34 @@ test('源改名使同名消歧后的直链立即与预览一致', async () => {
   expect(output).toBe((await p.preview()).content)
 })
 
-test('节点与组共享命名空间，Mihomo 完整规则可按字符串回读，组内覆盖名相互独立', async () => {
+test('节点与内置策略共享命名空间，Mihomo 完整规则可回读，不同订阅覆盖名相互独立', async () => {
   const { key } = await source(A)
-  const p = await bind([key])
-  const { outbounds } = await (await p.sub('singbox')).json() as { outbounds: { tag: string }[] }
+  const p1 = await bind([key], '订阅一')
+  const p2 = await bind([key], '订阅二')
+  const { outbounds } = await (await p1.sub('singbox')).json() as { outbounds: { tag: string }[] }
   expect(new Set(outbounds.map((o) => o.tag)).size).toBe(outbounds.length)
-  for (const name of ['香港 #1', '香港: 备用']) {
-    await api(`/api/node-groups/${p.gid}`, { name }, 'PUT')
-    const config = Bun.YAML.parse(await (await p.sub()).text()) as { rules: string[] }
-    expect(config.rules.at(-1)).toBe(`MATCH,${name}`)
-  }
-  const selections = (name_override: string) => [{ node_key: key, name_override }]
-  await api(`/api/node-groups/${p.gid}`, { selections: selections('One') }, 'PUT')
-  await api('/api/node-groups', { profile_id: p.id, name: '第二组', selections: selections('Two') })
-  const output = await (await p.sub()).text()
-  const config = Bun.YAML.parse(output) as { 'proxy-groups': { name: string; proxies: string[] }[] }
-  expect(config['proxy-groups']).toContainEqual(expect.objectContaining({ name: '香港: 备用', proxies: ['One'] }))
-  expect(config['proxy-groups']).toContainEqual(expect.objectContaining({ name: '第二组', proxies: ['Two'] }))
-  expect(output).toBe((await p.preview()).content)
+
+  await api(p1.path, { selections: [{ node_key: key, position: 0, name_override: 'One' }] }, 'PUT')
+  await api(p2.path, { selections: [{ node_key: key, position: 0, name_override: 'Two' }] }, 'PUT')
+
+  const out1 = await (await p1.sub()).text()
+  const out2 = await (await p2.sub()).text()
+  const cfg1 = Bun.YAML.parse(out1) as { rules: string[]; 'proxy-groups': { name: string; proxies: string[] }[] }
+  const cfg2 = Bun.YAML.parse(out2) as { 'proxy-groups': { name: string; proxies: string[] }[] }
+  expect(cfg1.rules.at(-1)).toBe('MATCH,选择')
+  expect(cfg1['proxy-groups']).toContainEqual(expect.objectContaining({ name: '选择', proxies: ['One', 'DIRECT'] }))
+  expect(cfg2['proxy-groups']).toContainEqual(expect.objectContaining({ name: '选择', proxies: ['Two', 'DIRECT'] }))
+  expect(out1).toBe((await p1.preview()).content)
+  expect(out2).toBe((await p2.preview()).content)
 })
 
-test('失效成员使整个建组操作回滚，修正后同名重试成功', async () => {
+test('失效成员使建订阅操作拒绝且不落库，修正后重试成功', async () => {
   const { key } = await source(A)
-  const { id } = await api('/api/profiles', { name: '订阅' })
-  const create = (keys: string[]) => request('/api/node-groups', {
-    profile_id: id, name: '新分组', selections: keys.map((node_key) => ({ node_key })),
+  const create = (keys: string[]) => request('/api/profiles', {
+    name: '新订阅', selections: keys.map((node_key, position) => ({ node_key, position })),
   })
   expect((await create([key, 'missing'])).status).toBe(409)
-  expect((await api('/api/node-groups')).groups).toHaveLength(0)
-  expect((await api('/api/profiles')).profiles[0].revision).toBe(1)
+  expect((await api('/api/profiles')).profiles).toHaveLength(0)
   expect((await create([key])).status).toBe(201)
 })
 
@@ -258,7 +257,7 @@ test('批量停用可逆，恢复后仍保留组内设置', async () => {
   const before = await (await p.sub()).text()
   const result = await api('/api/cleanup', { action: 'disable', node_keys: [remote.key] })
   expect(result).toMatchObject({ removed_bindings: 0, will_delete_nodes: 0 })
-  expect(result.groups[0]).toMatchObject({ removed_members: 0, remaining_members: 1 })
+  expect(result.profiles[0]).toMatchObject({ removed_nodes: 0, remaining_nodes: 1 })
   expect((await p.sub()).status).toBe(404)
   await api('/api/nodes/edit', { node_key: remote.key, status: 'active' })
   expect(await (await p.sub()).text()).toBe(before)
@@ -303,19 +302,17 @@ test('定时调度只刷新到期且启用的远端源，刷新后更新订阅�
   expect(calls).toBe(1)
 })
 
-test('拒绝无效成员和不完整排序，保留已绑定的停用节点', async () => {
+test('拒绝无效与重复成员，保留已绑定的停用节点', async () => {
   const remote = await source(A)
   const p = await bind([remote.key])
-  const groupPath = `/api/node-groups/${p.gid}`
-  expect((await request(groupPath, { selections: [{}] }, 'PUT')).status).toBe(400)
-  expect((await request('/api/node-groups/reorder', { profile_id: p.id, group_ids: [] }, 'PUT')).status).toBe(409)
+  expect((await request(p.path, { selections: [{}] }, 'PUT')).status).toBe(400)
   await api(remote.path, { enabled: false }, 'PUT')
-  const selections = [{ node_key: remote.key, name_override: '保留' }]
-  expect((await request('/api/node-groups', { profile_id: p.id, name: '新组', selections })).status).toBe(409)
-  await api(groupPath, { selections: [] }, 'PUT')
-  await api(groupPath, { selections }, 'PUT')
+  const selections = [{ node_key: remote.key, position: 0, name_override: '保留' }]
+  await api(p.path, { selections: [] }, 'PUT')
+  await api(p.path, { selections }, 'PUT')
   expect((await p.sub()).status).toBe(404)
-  expect((await request(groupPath, { selections: [{ node_key: 'missing' }] }, 'PUT')).status).toBe(409)
+  expect((await request(p.path, { selections: [{ node_key: 'missing' }] }, 'PUT')).status).toBe(409)
+  expect((await request(p.path, { selections: [selections[0], selections[0]] }, 'PUT')).status).toBe(409)
   await api(remote.path, { enabled: true }, 'PUT')
   expect(await (await p.sub()).text()).toContain('保留')
 })

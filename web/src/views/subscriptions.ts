@@ -77,7 +77,7 @@ export function renderSubscriptions(
       'div',
       { class: 'row-wrap' },
       el('strong', { text: profile.name }),
-      !profile.enabled ? badge('停用', 'danger') : ready ? badge('启用', 'ok') : badge('待绑定', 'warn'),
+      !profile.enabled ? badge('停用', 'danger') : ready ? badge('启用', 'ok') : badge('待选节点', 'warn'),
     )
 
     const controls = el(
@@ -151,7 +151,7 @@ export function renderSubscriptions(
             click: async () => {
               const confirmed = await confirmDialog({
                 title: `删除订阅「${profile.name}」？`,
-                description: '关联分组与绑定将一并删除。',
+                description: '关联的节点绑定将一并删除。',
                 confirmLabel: '删除',
                 danger: true,
               })

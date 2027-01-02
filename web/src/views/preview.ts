@@ -126,7 +126,7 @@ export function renderPreview(
             class: 'btn btn-primary btn-sm',
             text: '去创建',
             attrs: { type: 'button' },
-            on: { click: () => navigate('subscriptions') },
+            on: { click: () => navigate('profiles') },
           }),
         )
       }
@@ -142,10 +142,7 @@ export function renderPreview(
 
     if (view.result) {
       ensureResultShell()
-      statsHost?.replaceChildren(
-        badge(`节点 ${view.result.stats.nodes}`, 'primary'),
-        badge(`分组 ${view.result.stats.groups}`, 'ok'),
-      )
+      statsHost?.replaceChildren(badge(`节点 ${view.result.stats.nodes}`, 'primary'))
 
       const notices: HTMLElement[] = []
       if (!view.result.stats.nodes) {

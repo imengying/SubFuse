@@ -1033,6 +1033,10 @@ button[aria-current='page'] .nav-icon-filled {
 .dialog-body::-webkit-scrollbar {
   display: none;
 }
+.dialog-body > .stack,
+.dialog-body > .stack-sm {
+  grid-template-columns: minmax(0, 1fr);
+}
 .dialog-desc {
   margin: 0 0 14px;
   font-size: 14px;
@@ -1134,25 +1138,23 @@ button[aria-current='page'] .nav-icon-filled {
 .sub-icon-actions {
   gap: 2px;
 }
-.sub-url {
+.sub-url,
+.source-url {
   font-size: 12px;
   color: var(--fg-60);
   user-select: all;
+  line-height: 1.45;
 }
 
-/* 批量选中状态条（MD3 Tonal Strip） */
-.selection-bar {
-  padding: 8px 14px;
-  border-radius: 12px;
-  background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
+/* 节点池操作按钮独立行 */
+.nodes-action-bar {
+  gap: 8px 12px;
 }
-.selection-bar .muted {
-  color: var(--md-on-secondary-container);
-  font-weight: 500;
-}
-.selection-bar .btn-quiet {
-  color: var(--md-on-secondary-container);
+.nodes-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1531,20 +1533,8 @@ button[aria-current='page'] .nav-icon-filled {
 }
 
 /* ---------------------------------------------------------------------------
- * 节点分组管理（MD3 折叠卡 + Input Chips + 内嵌分组列表）
+ * 订阅管理（MD3 折叠卡 + 节点选择 + 排序画布）
  * ------------------------------------------------------------------------- */
-
-.ng-profile-section {
-  display: grid;
-  gap: 10px;
-}
-.ng-profile-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 2px 4px 0;
-}
 .group-card {
   border: 1px solid var(--border-default);
   border-radius: 14px;
@@ -1837,8 +1827,34 @@ button[aria-current='page'] .nav-icon-filled {
 }
 
 .cleanup-targets {
-  max-height: 24dvh;
+  max-height: 28dvh;
+  overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: none;
+}
+.cleanup-targets::-webkit-scrollbar {
+  display: none;
+}
+.cleanup-target-row {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 2px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-default);
+  min-width: 0;
+}
+.cleanup-target-row:last-child {
+  border-bottom: 0;
+}
+.cleanup-target-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.cleanup-target-meta {
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
@@ -2105,6 +2121,6 @@ input[type='checkbox'] {
 .nav-count[hidden],
 .bottom-nav-badge[hidden],
 .preview-body [hidden],
-.selection-bar[hidden] {
+.pn-row [hidden] {
   display: none !important;
 }

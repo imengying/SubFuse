@@ -79,7 +79,7 @@ CREATE INDEX idx_nodes_server  ON nodes (server);
 
 -- ---------------------------------------------------------------------------
 -- source_node_aliases：单源内 原始名 → 最近已知 node_key
--- 主指纹变化但原始名精确一致时继承节点分组绑定
+-- 主指纹变化但原始名精确一致时继承订阅节点绑定
 CREATE TABLE source_node_aliases (
   source_id   INTEGER NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
   origin_name TEXT    NOT NULL,
@@ -105,31 +105,18 @@ CREATE TABLE profiles (
 CREATE INDEX idx_profiles_enabled ON profiles (enabled);
 
 -- ---------------------------------------------------------------------------
--- node_groups：节点分组（归属指定订阅，有序；将节点分入组即绑定到该订阅）
-CREATE TABLE node_groups (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  profile_id INTEGER NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
-  name       TEXT    NOT NULL,
-  position   INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  UNIQUE (profile_id, name)
-);
-CREATE INDEX idx_node_groups_profile ON node_groups (profile_id, position, id);
-
--- ---------------------------------------------------------------------------
--- node_group_nodes：分组内节点绑定（有序、可改名、可单独停用）
-CREATE TABLE node_group_nodes (
-  group_id      INTEGER NOT NULL REFERENCES node_groups (id) ON DELETE CASCADE,
+-- profile_nodes：订阅内节点绑定（有序、可改名、可单独停用）
+CREATE TABLE profile_nodes (
+  profile_id    INTEGER NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
   node_key      TEXT    NOT NULL REFERENCES nodes (node_key) ON DELETE CASCADE,
   position      INTEGER NOT NULL DEFAULT 0,
   name_override TEXT,
   enabled       INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
   added_at      INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL,
-  PRIMARY KEY (group_id, node_key)
+  PRIMARY KEY (profile_id, node_key)
 );
-CREATE INDEX idx_node_group_nodes_node ON node_group_nodes (node_key, group_id);
+CREATE INDEX idx_profile_nodes_node ON profile_nodes (node_key, profile_id);
 
 -- ---------------------------------------------------------------------------
 CREATE TABLE refresh_runs (

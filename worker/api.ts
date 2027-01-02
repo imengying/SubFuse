@@ -1,6 +1,6 @@
 /**
  * 管理 REST API：/api/*
- * 登录、源管理、节点池、节点分组、订阅、影响预览与级联清理、配置预览。
+ * 登录、源管理、节点池、订阅管理、影响预览与级联清理、配置预览。
  */
 import { ApiError, type Env } from './env'
 import { handleLogin, handleLogout, requireAdmin } from './auth'
@@ -28,31 +28,26 @@ import { refreshAllSources, refreshOneSource } from './cron'
 import { validatePublicHttpUrl } from './ssrf'
 import { wasmEditNode, wasmParseSources, wasmRenderProfile } from './wasm/glue'
 import {
-  createNodeGroup,
   createProfile,
   createSource,
-  deleteNodeGroup,
   deleteProfile,
   decryptNode,
   editNode,
   executeCleanup,
-  getNodeGroup,
   getNodeRow,
   getProfile,
-  resolveAppName,
-  SETTING_SITE_NAME,
-  settingStatement,
-  secretSettingStatement,
   getSource,
-  listNodeGroups,
+  getSourceUrl,
   listNodes,
   listProfiles,
   listSources,
   previewImpact,
   refreshSourceNodes,
-  reorderNodeGroups,
   resetProfileToken,
-  updateNodeGroup,
+  resolveAppName,
+  SETTING_SITE_NAME,
+  settingStatement,
+  secretSettingStatement,
   updateProfile,
   updateSource,
   type CleanupRequest,
@@ -93,7 +88,7 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
     if (path === '/api/settings' && request.method === 'GET') return await getSettings(env)
     if (path === '/api/settings' && request.method === 'PUT') return await putSettings(request, env)
     if (path === '/api/sources' && request.method === 'GET') {
-      return json({ sources: (await listSources(env)).map(redactSource) })
+      return json({ sources: await presentSources(env, requireMasterKey(env), await listSources(env)) })
     }
     if (path === '/api/sources' && request.method === 'POST') return await postSource(request, env)
     if (path === '/api/sources/refresh' && request.method === 'POST') return await refreshAll(env)
@@ -106,12 +101,6 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
     if (path === '/api/nodes' && request.method === 'GET') return await getNodes(request, env, url)
     if (path === '/api/nodes/import' && request.method === 'POST') return await importNodes(request, env)
     if (path === '/api/nodes/edit' && request.method === 'POST') return await editNodeApi(request, env)
-
-    if (path === '/api/node-groups' && request.method === 'GET') return await getNodeGroupsApi(env, url)
-    if (path === '/api/node-groups' && request.method === 'POST') return await postNodeGroupApi(request, env)
-    if (path === '/api/node-groups/reorder' && request.method === 'PUT') return await reorderNodeGroupsApi(request, env)
-    if (path.startsWith('/api/node-groups/') && request.method === 'PUT') return await putNodeGroupApi(request, env, path)
-    if (path.startsWith('/api/node-groups/') && request.method === 'DELETE') return await delNodeGroupApi(env, path)
 
     if (path === '/api/profiles' && request.method === 'GET') {
       return json({ profiles: await listProfiles(env, requireMasterKey(env)) })
@@ -207,17 +196,16 @@ async function putSettings(request: Request, env: Env): Promise<Response> {
 
 async function getState(env: Env, request: Request): Promise<Response> {
   const masterKey = requireMasterKey(env)
-  const [sources, profiles, nodeGroups, appName, siteKey] = await Promise.all([
+  const [sourceRows, profiles, appName, siteKey] = await Promise.all([
     listSources(env),
     listProfiles(env, masterKey),
-    listNodeGroups(env),
     resolveAppName(env),
     turnstileSiteKey(env),
   ])
+  const sources = await presentSources(env, masterKey, sourceRows)
   return json({
-    sources: sources.map(redactSource),
+    sources,
     profiles,
-    nodeGroups,
     appName,
     turnstileSiteKey: siteKey,
     masterKeyConfigured: true,
@@ -226,9 +214,25 @@ async function getState(env: Env, request: Request): Promise<Response> {
   })
 }
 
-function redactSource(row: SourceRow): Record<string, unknown> {
-  const { url_enc, ...rest } = row
-  return { ...rest, has_url: Boolean(url_enc) }
+async function presentSources(
+  env: Env,
+  masterKey: MasterKey,
+  rows: SourceRow[],
+): Promise<Record<string, unknown>[]> {
+  return Promise.all(
+    rows.map(async (row) => {
+      const { url_enc, ...rest } = row
+      let url: string | null = null
+      if (url_enc) {
+        try {
+          url = await getSourceUrl(env, masterKey, row)
+        } catch {
+          url = null
+        }
+      }
+      return { ...rest, url, has_url: Boolean(url_enc) }
+    }),
+  )
 }
 
 interface SourceBody {
@@ -491,23 +495,12 @@ async function importNodes(request: Request, env: Env): Promise<Response> {
   return json({ ok: true, source_id: sourceId, stats, warnings: result.warnings, parsed: result.stats })
 }
 
-// ---------------------------------------------------------------------------
-// 节点分组 API
-// ---------------------------------------------------------------------------
-
-async function getNodeGroupsApi(env: Env, url: URL): Promise<Response> {
-  const raw = url.searchParams.get('profileId')
-  const profileId = raw ? Number(raw) : undefined
-  if (raw && !Number.isFinite(profileId)) throw new ApiError(400, 'BAD_REQUEST', '无效的订阅 ID')
-  return json({ groups: await listNodeGroups(env, profileId) })
-}
-
 function parseSelections(raw: unknown): NodeSelectionInput[] | undefined {
   if (raw === undefined) return undefined
-  if (!Array.isArray(raw)) throw new ApiError(400, 'BAD_REQUEST', '分组成员必须是数组')
+  if (!Array.isArray(raw)) throw new ApiError(400, 'BAD_REQUEST', '节点列表必须是数组')
   return raw.map((item, index) => {
     if (typeof item?.node_key !== 'string' || !item.node_key.trim()) {
-      throw new ApiError(400, 'BAD_REQUEST', `第 ${index + 1} 个分组成员缺少节点标识`)
+      throw new ApiError(400, 'BAD_REQUEST', `第 ${index + 1} 个节点缺少标识`)
     }
     return {
       node_key: item.node_key.trim(),
@@ -516,95 +509,6 @@ function parseSelections(raw: unknown): NodeSelectionInput[] | undefined {
       enabled: item.enabled === undefined ? true : Boolean(item.enabled),
     }
   })
-}
-
-async function postNodeGroupApi(request: Request, env: Env): Promise<Response> {
-  const body = await readJson<Record<string, unknown>>(request)
-  const profileId = Number(body.profile_id)
-  if (!Number.isFinite(profileId) || profileId <= 0) {
-    throw new ApiError(400, 'BAD_REQUEST', '请选择所属订阅')
-  }
-  const profile = await getProfile(env, profileId)
-  if (!profile) throw new ApiError(404, 'NOT_FOUND', '所属订阅不存在')
-  const name = String(body.name ?? '').trim()
-  if (!name) throw new ApiError(400, 'BAD_REQUEST', '分组名称不能为空')
-
-  const dup = await env.DB.prepare('SELECT id FROM node_groups WHERE profile_id = ? AND name = ?')
-    .bind(profileId, name)
-    .first<{ id: number }>()
-  if (dup) throw new ApiError(409, 'CONFLICT', '该订阅下已存在同名分组')
-
-  const selections = parseSelections(body.selections)
-  const id = await createNodeGroup(env, {
-    profile_id: profileId,
-    name,
-    position: typeof body.position === 'number' ? body.position : undefined,
-    selections,
-  })
-  await pregenerateProfiles(env, [profileId])
-  return json({ ok: true, id }, 201)
-}
-
-async function putNodeGroupApi(request: Request, env: Env, path: string): Promise<Response> {
-  const id = Number(path.split('/')[3])
-  if (!Number.isFinite(id)) throw new ApiError(400, 'BAD_REQUEST', '无效的分组 ID')
-  const existing = await getNodeGroup(env, id)
-  if (!existing) throw new ApiError(404, 'NOT_FOUND', '分组不存在')
-
-  const body = await readJson<Record<string, unknown>>(request)
-  const nextProfileId = body.profile_id !== undefined ? Number(body.profile_id) : existing.profile_id
-  if (!Number.isFinite(nextProfileId) || nextProfileId <= 0) {
-    throw new ApiError(400, 'BAD_REQUEST', '所属订阅无效')
-  }
-  if (nextProfileId !== existing.profile_id) {
-    const targetProfile = await getProfile(env, nextProfileId)
-    if (!targetProfile) throw new ApiError(404, 'NOT_FOUND', '所属订阅不存在')
-  }
-  const nextName = body.name !== undefined ? String(body.name ?? '').trim() : existing.name
-  if (!nextName) throw new ApiError(400, 'BAD_REQUEST', '分组名称不能为空')
-
-  const dup = await env.DB.prepare('SELECT id FROM node_groups WHERE profile_id = ? AND name = ? AND id <> ?')
-    .bind(nextProfileId, nextName, id)
-    .first<{ id: number }>()
-  if (dup) throw new ApiError(409, 'CONFLICT', '该订阅下已存在同名分组')
-
-  const result = await updateNodeGroup(env, id, {
-    name: nextName,
-    profile_id: nextProfileId,
-    position: typeof body.position === 'number' ? body.position : undefined,
-    selections: parseSelections(body.selections),
-  })
-  if (!result) throw new ApiError(404, 'NOT_FOUND', '分组不存在')
-  await pregenerateProfiles(env, result.affectedProfileIds)
-  return json({ ok: true })
-}
-
-async function reorderNodeGroupsApi(request: Request, env: Env): Promise<Response> {
-  const body = await readJson<{ profile_id?: number; group_ids?: unknown }>(request)
-  const profileId = Number(body.profile_id)
-  if (!Number.isFinite(profileId) || profileId <= 0) throw new ApiError(400, 'BAD_REQUEST', '无效的订阅 ID')
-  const profile = await getProfile(env, profileId)
-  if (!profile) throw new ApiError(404, 'NOT_FOUND', '订阅不存在')
-  if (!Array.isArray(body.group_ids)) throw new ApiError(400, 'BAD_REQUEST', '缺少 group_ids')
-  const groupIds = body.group_ids.map(Number)
-  const ids = new Set(groupIds)
-  const { results } = await env.DB.prepare('SELECT id FROM node_groups WHERE profile_id = ?')
-    .bind(profileId).all<{ id: number }>()
-  if (groupIds.length !== results.length || ids.size !== results.length || results.some((g) => !ids.has(g.id))) {
-    throw new ApiError(409, 'CONFLICT', '分组列表不匹配，请刷新后重新排序')
-  }
-  await reorderNodeGroups(env, profileId, groupIds)
-  await pregenerateProfiles(env, [profileId])
-  return json({ ok: true })
-}
-
-async function delNodeGroupApi(env: Env, path: string): Promise<Response> {
-  const id = Number(path.split('/')[3])
-  if (!Number.isFinite(id)) throw new ApiError(400, 'BAD_REQUEST', '无效的分组 ID')
-  const profileId = await deleteNodeGroup(env, id)
-  if (profileId === null) throw new ApiError(404, 'NOT_FOUND', '分组不存在')
-  await pregenerateProfiles(env, [profileId])
-  return json({ ok: true })
 }
 
 // ---------------------------------------------------------------------------
@@ -616,6 +520,7 @@ function profileBody(body: Record<string, unknown>, existing?: ProfileInput): Pr
     name: String(body.name ?? existing?.name ?? '').trim(),
     enabled: body.enabled === undefined ? existing?.enabled : Boolean(body.enabled),
     sort_order: typeof body.sort_order === 'number' ? body.sort_order : existing?.sort_order,
+    selections: parseSelections(body.selections),
   }
 }
 
@@ -625,6 +530,7 @@ async function postProfile(request: Request, env: Env): Promise<Response> {
   if (!input.name) throw new ApiError(400, 'BAD_REQUEST', '订阅名不能为空')
   const masterKey = requireMasterKey(env)
   const id = await createProfile(env, masterKey, input)
+  if (input.selections?.length) await pregenerateProfiles(env, [id])
   return json({ ok: true, id }, 201)
 }
 
@@ -637,7 +543,9 @@ async function putProfile(request: Request, env: Env, path: string): Promise<Res
   const input = profileBody(body, {
     name: existing.name,
     enabled: existing.enabled === 1,
+    sort_order: existing.sort_order,
   })
+  if (!input.name) throw new ApiError(400, 'BAD_REQUEST', '订阅名不能为空')
   await updateProfile(env, id, input)
   await pregenerateProfiles(env, [id])
   return json({ ok: true })
@@ -695,7 +603,7 @@ async function previewProfile(request: Request, env: Env, path: string): Promise
       content: rendered.content,
       stats: rendered.stats,
       filtered: rendered.filtered,
-      warnings: ['当前订阅下的节点分组尚未绑定可用节点'],
+      warnings: ['当前订阅尚未选择可用节点'],
       plan: { ok: true, nodes: [], groups: [], filtered: [], warnings: [] },
     })
   }

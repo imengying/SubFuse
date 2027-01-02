@@ -146,20 +146,20 @@ describe('DOM 安全与可访问性护栏', () => {
     }
   })
 
-  test('节点分组视图具备完整可访问性（折叠摘要 + 键盘入口 + 启停透传）', () => {
-    const panel = sourceFiles.find(([file]) => file.endsWith('views/node-groups.ts'))?.[1] ?? ''
+  test('订阅管理视图具备完整可访问性（折叠摘要 + 键盘入口 + 启停透传）', () => {
+    const panel = sourceFiles.find(([file]) => file.endsWith('views/profiles.ts'))?.[1] ?? ''
     expect(panel).toContain("role: 'button'")
     expect(panel).toContain('keydown')
     expect(panel).toContain('aria-expanded')
     expect(panel).toContain('aria-controls')
-    expect(panel).toContain('/api/node-groups')
+    expect(panel).toContain('/api/profiles')
     expect(panel).toContain('enabled: meta.enabled')
   })
 
   test('可折叠区的展开状态放在 App 层（reload 会整页重渲染）', () => {
     const app = sourceFiles.find(([file]) => file.endsWith('web/src/app.ts') || file.endsWith('/app.ts'))?.[1] ?? ''
-    expect(app).toContain('NodeGroupsViewState')
-    expect(app).toContain('expandedGroups')
+    expect(app).toContain('ProfilesViewState')
+    expect(app).toContain('expandedProfiles')
   })
 
   test('图标按钮与图标 svg 都是装饰性的（aria-hidden）', () => {

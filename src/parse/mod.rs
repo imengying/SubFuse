@@ -11,6 +11,155 @@ use crate::parse::preprocess::{Format, detect_format, maybe_decode_base64, norma
 use crate::parse::uri::parse_uri_lines;
 use crate::parse::yaml::parse_clash_yaml;
 
+/// 剥离节点名开头的装饰符（emoji、空白、括号、分隔符），用于识别前缀类状态节点。
+fn strip_leading_decor(s: &str) -> &str {
+    s.trim_start_matches(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '[' | ']' | '【' | '】' | '(' | ')' | '（' | '）' | '{' | '}' | '<' | '>'
+                    | '|' | '｜' | '·' | '•' | '-' | '_' | '=' | ':' | '：' | '/' | '\\'
+                    | '!' | '！' | '*' | '#' | '@' | '~' | '—' | '–' | '➤' | '▸' | '▶' | '★' | '☆'
+            )
+            || (!c.is_alphanumeric() && (c as u32) > 0x2000)
+    })
+}
+
+fn matches_label_prefix(head: &str, prefixes: &[&str], allow_space: bool) -> bool {
+    for prefix in prefixes {
+        if let Some(rest) = head.strip_prefix(prefix) {
+            let trimmed = rest.trim_start_matches([']', '】', ')', '）']);
+            let had_bracket = trimmed.len() != rest.len();
+            let after_ws = trimmed.trim_start();
+            if after_ws.starts_with(':')
+                || after_ws.starts_with('：')
+                || (had_bracket && !trimmed.is_empty())
+                || (allow_space && (rest.is_empty() || rest.starts_with(char::is_whitespace)))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 识别机场注入的「剩余流量 / 套餐到期 / 重置提醒 / 官网公告」类占位节点。
+fn is_info_node(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_lowercase();
+
+    const INFO_PHRASES: &[&str] = &[
+        "剩余流量",
+        "流量剩余",
+        "可用流量",
+        "已用流量",
+        "已使用流量",
+        "总流量",
+        "流量总计",
+        "流量已用完",
+        "流量已耗尽",
+        "流量不足",
+        "套餐到期",
+        "套餐过期",
+        "套餐已过期",
+        "套餐有效期",
+        "到期时间",
+        "过期时间",
+        "到期日期",
+        "过期日期",
+        "订阅到期",
+        "订阅已过期",
+        "账号过期",
+        "账号已过期",
+        "有效期至",
+        "距离到期",
+        "距离下次重置",
+        "下次重置",
+        "重置剩余",
+        "重置时间",
+        "流量重置",
+        "请更新订阅",
+        "超时请更新",
+        "无法使用请更新",
+        "更新订阅",
+        "请及时续费",
+        "最新官网",
+        "官方网站",
+        "永久官网",
+        "官网地址",
+        "最新网址",
+        "备用网址",
+        "永久网址",
+        "地址发布页",
+        "防失联",
+        "remaining traffic",
+        "traffic remaining",
+        "traffic left",
+        "data remaining",
+        "data left",
+        "out of traffic",
+        "expire date",
+        "expire time",
+        "expiration",
+        "valid until",
+        "next reset",
+        "traffic reset",
+        "subscription expired",
+        "update subscription",
+    ];
+    if INFO_PHRASES.iter().any(|p| lower.contains(p)) {
+        return true;
+    }
+
+    let head = strip_leading_decor(&lower);
+    const LOOSE_PREFIXES: &[&str] = &[
+        "剩余",
+        "到期",
+        "过期",
+        "有效期",
+        "重置",
+        "官网",
+        "网址",
+        "发布页",
+        "通知",
+        "公告",
+        "客服",
+        "群组",
+        "tg群",
+        "电报群",
+        "官方群",
+        "交流群",
+    ];
+    if matches_label_prefix(head, LOOSE_PREFIXES, true) {
+        return true;
+    }
+
+    const STRICT_COLON_PREFIXES: &[&str] = &[
+        "流量",
+        "套餐",
+        "提示",
+        "说明",
+        "频道",
+        "续费",
+        "traffic",
+        "remaining",
+        "expire",
+        "expires",
+        "expired",
+        "reset",
+        "website",
+        "official",
+        "notice",
+        "announcement",
+        "telegram",
+        "support",
+    ];
+    matches_label_prefix(head, STRICT_COLON_PREFIXES, false)
+}
+
 /// 清洗单节点：trim、端口范围、协议白名单、空名兜底。
 fn sanitize(n: NodeIR, warnings: &mut Vec<Warning>) -> Option<NodeIR> {
     let mut n = n;
@@ -115,11 +264,16 @@ pub fn parse_source(input: &ParseSourceInput) -> SourceResult {
 
     warnings.extend(parse_warnings);
 
-    let total = raw_nodes.len() as u32;
-    let mut nodes: Vec<ParsedNode> = Vec::with_capacity(raw_nodes.len());
+    let raw_count = raw_nodes.len();
+    let mut nodes: Vec<ParsedNode> = Vec::with_capacity(raw_count);
     let mut failed = 0u32;
+    let mut filtered_info = 0usize;
     let mut seen = std::collections::HashSet::new();
     for raw in raw_nodes {
+        if is_info_node(&raw.name) {
+            filtered_info += 1;
+            continue;
+        }
         match sanitize(raw, &mut warnings) {
             Some(n) => {
                 let p = enrich(source_id, n);
@@ -137,10 +291,17 @@ pub fn parse_source(input: &ParseSourceInput) -> SourceResult {
         }
     }
 
+    if nodes.is_empty() && filtered_info > 0 && warnings.is_empty() {
+        warnings.push(Warning::new(
+            "only_info_nodes",
+            "仅包含状态提示节点，未解析出可用代理节点",
+        ));
+    }
+
     SourceResult {
         source_id,
         stats: ParseStats {
-            total,
+            total: raw_count.saturating_sub(filtered_info) as u32,
             parsed: nodes.len() as u32,
             failed,
         },
@@ -286,5 +447,36 @@ mod tests {
     fn format_detection_variants() {
         assert_eq!(detect_format("proxies: []"), Format::ClashYaml);
         assert_eq!(detect_format("ss://abc@example.com:8388"), Format::UriList);
+    }
+
+    #[test]
+    fn filters_airport_info_pseudo_nodes_without_dropping_real_nodes() {
+        let yaml = r#"proxies:
+  - {name: "剩余流量：218.52 GB", type: trojan, server: 127.0.0.1, port: 443, password: x}
+  - {name: "📅 套餐到期：2027-01-27", type: trojan, server: 127.0.0.1, port: 443, password: x}
+  - {name: "距离下次重置剩余：15 天", type: trojan, server: 127.0.0.1, port: 443, password: x}
+  - {name: "【官网】https://example.com", type: trojan, server: 127.0.0.1, port: 443, password: x}
+  - {name: "Expire: 2027-01-27", type: trojan, server: 127.0.0.1, port: 443, password: x}
+  - {name: "🇭🇰 香港 01 | IEPL", type: trojan, server: hk1.example.com, port: 443, password: pw1}
+  - {name: "[官方] 日本-无限流量 01", type: trojan, server: jp1.example.com, port: 443, password: pw2}
+"#;
+        let r = parse_source(&input(yaml, None));
+        assert_eq!(r.nodes.len(), 2);
+        assert_eq!(r.stats.total, 2);
+        assert_eq!(r.stats.parsed, 2);
+        assert!(r.warnings.is_empty());
+        assert_eq!(r.nodes[0].origin_name, "🇭🇰 香港 01 | IEPL");
+        assert_eq!(r.nodes[1].origin_name, "[官方] 日本-无限流量 01");
+    }
+
+    #[test]
+    fn subscription_with_only_info_nodes_emits_warning() {
+        let yaml = r#"proxies:
+  - {name: "套餐已过期，请及时续费", type: trojan, server: 127.0.0.1, port: 443, password: x}
+  - {name: "剩余流量：0 GB", type: trojan, server: 127.0.0.1, port: 443, password: x}
+"#;
+        let r = parse_source(&input(yaml, None));
+        assert!(r.nodes.is_empty());
+        assert!(r.warnings.iter().any(|w| w.code == "only_info_nodes"));
     }
 }

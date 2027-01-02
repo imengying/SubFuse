@@ -1,10 +1,9 @@
 /**
- * 节点分组与订阅绑定集成测试：
- *   1. 新订阅默认没有分组，直链返回 404
- *   2. 添加节点分组并绑定活跃节点后，直链命中预生成产物
- *   3. 新建多个节点分组、分组排序（PUT /api/node-groups/reorder）、组内节点排序、改名与启停
- *   4. 命名优先级：name_override > display_name > 原名
- *   5. 预览与 /<token> 完全同源（Mihomo 与 sing-box 1.14+ 分组顺序与内容一致）
+ * 订阅管理与节点绑定集成测试：
+ *   1. 新建订阅默认为空，直链返回 404；绑定节点后直链立刻可用并命中预生成产物
+ *   2. 首次导入节点支持自定义手工源名称
+ *   3. 节点改名 display_name 与订阅别名 name_override 优先级：name_override > display_name > 原名
+ *   4. 订阅内节点排序、单独停用（enabled=false）与预览完全同源
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { readFileSync, readdirSync } from 'node:fs'
@@ -68,12 +67,10 @@ const SAMPLE_NODES = [
   'vless://11111111-1111-4111-8111-111111111111@sg.example.com:443?security=tls#新加坡 03',
 ].join('\n')
 
-describe('节点分组与订阅绑定', () => {
+describe('订阅管理与节点绑定', () => {
   let sourceId = 0
   let profileId = 0
   let profileToken = ''
-  let defaultGroupId = 0
-  let nodeKeys: string[] = []
   let hkKey = ''
   let jpKey = ''
   let sgKey = ''
@@ -104,7 +101,6 @@ describe('节点分组与订阅绑定', () => {
     const nodes = await json(await call(`/api/nodes?sourceId=${sourceId}`))
     const list = nodes.nodes as { node_key: string; name: string }[]
     expect(list.length).toBe(3)
-    nodeKeys = list.map((n) => n.node_key)
     hkKey = list.find((n) => n.name === '香港 01')!.node_key
     jpKey = list.find((n) => n.name === '日本 02')!.node_key
     sgKey = list.find((n) => n.name === '新加坡 03')!.node_key
@@ -114,148 +110,130 @@ describe('节点分组与订阅绑定', () => {
     await mf?.dispose()
   })
 
-  test('新建订阅默认为空（不自动创建节点分组），绑定分组后 /<token> 立刻可用', async () => {
-    const created = await call('/api/profiles', {
-      method: 'POST',
-      body: JSON.stringify({ name: '新订阅' }),
-    })
+  test('新建订阅默认为空，绑定节点后 /<token> 立刻可用', async () => {
+    const created = await call('/api/profiles', { method: 'POST', body: JSON.stringify({ name: '测试订阅' }) })
     expect(created.status).toBe(201)
-    const body = await json(created)
-    profileId = body.id
+    profileId = (await json(created)).id
 
     const list = await json(await call('/api/profiles'))
-    const profile = (list.profiles as { id: number; token: string; group_count: number; node_count: number }[]).find(
+    const profile = (list.profiles as { id: number; token: string; node_count: number; nodes: unknown[] }[]).find(
       (p) => p.id === profileId,
     )!
     profileToken = profile.token
-    expect(profile.group_count).toBe(0)
     expect(profile.node_count).toBe(0)
+    expect(profile.nodes).toEqual([])
 
-    // 未建节点分组前返回 404
-    const emptySub = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
+    const emptySub = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
     expect(emptySub.status).toBe(404)
     await emptySub.arrayBuffer()
 
-    // 手动创建节点分组并绑定全部可用节点
-    const groupRes = await call('/api/node-groups', {
-      method: 'POST',
+    const bindRes = await call(`/api/profiles/${profileId}`, {
+      method: 'PUT',
       body: JSON.stringify({
-        profile_id: profileId,
-        name: '主力分组',
-        selections: nodeKeys.map((key, index) => ({ node_key: key, position: index })),
+        selections: [
+          { node_key: hkKey, position: 0 },
+          { node_key: jpKey, position: 1 },
+        ],
       }),
     })
-    expect(groupRes.status).toBe(201)
-    defaultGroupId = (await json(groupRes)).id
+    expect(bindRes.status).toBe(200)
+    await bindRes.arrayBuffer()
 
-    const sub = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
+    const sub = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
     expect(sub.status).toBe(200)
-    const text = await sub.text()
-    expect(text).toContain('主力分组')
-    expect(text).toContain('香港 01')
-    expect(text).toContain('新加坡 03')
     expect(sub.headers.get('x-subfuse-artifact')).toBe('HIT')
-  }, 120_000)
+    const yaml = await sub.text()
+    expect(yaml).toContain('香港 01')
+    expect(yaml).toContain('日本 02')
+    expect(yaml).not.toContain('新加坡 03')
+  })
 
   test('首次导入节点支持自定义手工源名称', async () => {
-    const imp = await call('/api/nodes/import', {
+    const res = await call('/api/nodes/import', {
       method: 'POST',
       body: JSON.stringify({
-        source_name: '自建首源',
-        content: 'trojan://pw-new@tw.example.com:443?security=tls#台湾 01',
+        source_name: '自建专线',
+        content: 'trojan://pw3@tw.example.com:443?security=tls#台湾 04',
       }),
     })
-    expect(imp.status).toBe(200)
-    const impBody = await json(imp)
-    const srcs = (await json(await call('/api/sources'))).sources as { id: number; name: string }[]
-    expect(srcs.find((s) => s.id === impBody.source_id)?.name).toBe('自建首源')
-    // 清理临时源
-    const del = await call(`/api/sources/${impBody.source_id}`, { method: 'DELETE' })
-    expect(del.status).toBe(200)
-    await del.arrayBuffer()
-  }, 120_000)
+    expect(res.status).toBe(200)
+    const body = await json(res)
+    const sources = await json(await call('/api/sources'))
+    const found = (sources.sources as { id: number; name: string }[]).find((s) => s.id === body.source_id)
+    expect(found?.name).toBe('自建专线')
+  })
 
   test('节点改名 display_name 立即进入输出（并推进 revision）', async () => {
-    const before = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
-    expect(await before.text()).toContain('香港 01')
+    const before = await json(await call('/api/profiles'))
+    const prevRev = (before.profiles as { id: number; revision: number }[]).find((p) => p.id === profileId)!.revision
 
-    const renamed = await call('/api/nodes/edit', {
+    const res = await call('/api/nodes/edit', {
       method: 'POST',
-      body: JSON.stringify({ node_key: hkKey, display_name: '🇭🇰 香港改名' }),
+      body: JSON.stringify({ node_key: hkKey, display_name: '🇭🇰 香港主力' }),
     })
-    expect(renamed.status).toBe(200)
-    const renamedBody = await json(renamed)
-    expect(renamedBody.affected_profile_ids).toContain(profileId)
+    expect(res.status).toBe(200)
+    await res.arrayBuffer()
 
-    const after = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
-    const afterText = await after.text()
-    expect(after.headers.get('x-subfuse-artifact')).toBe('HIT')
-    expect(afterText).toContain('🇭🇰 香港改名')
-    expect(afterText).not.toContain('香港 01\n')
+    const after = await json(await call('/api/profiles'))
+    const nextRev = (after.profiles as { id: number; revision: number }[]).find((p) => p.id === profileId)!.revision
+    expect(nextRev).toBeGreaterThan(prevRev)
 
-    const preview = await call(`/api/profiles/${profileId}/preview`, {
-      method: 'POST',
-      body: JSON.stringify({ target: 'mihomo' }),
-    })
-    const previewBody = await json(preview)
-    expect(String(previewBody.content)).toContain('🇭🇰 香港改名')
-
-    const cleared = await call('/api/nodes/edit', {
-      method: 'POST',
-      body: JSON.stringify({ node_key: hkKey, display_name: null }),
-    })
-    expect(cleared.status).toBe(200)
-    await cleared.arrayBuffer()
-  }, 120_000)
+    const yaml = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })).text()
+    expect(yaml).toContain('🇭🇰 香港主力')
+  })
 
   test('命名优先级：name_override > display_name > 原名', async () => {
-    await call('/api/nodes/edit', {
-      method: 'POST',
-      body: JSON.stringify({ node_key: hkKey, display_name: '改名层级' }),
-    })
-    let text = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
-    expect(text).toContain('改名层级')
-
-    await call(`/api/node-groups/${defaultGroupId}`, {
+    await call(`/api/profiles/${profileId}`, {
       method: 'PUT',
       body: JSON.stringify({
-        selections: nodeKeys.map((key, index) => ({
-          node_key: key,
-          position: index,
-          name_override: key === hkKey ? '强制覆盖' : null,
-        })),
+        selections: [
+          { node_key: hkKey, position: 0, name_override: '订阅自定义名' },
+          { node_key: jpKey, position: 1 },
+        ],
       }),
     })
-    text = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
-    expect(text).toContain('强制覆盖')
+    const yaml = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })).text()
+    expect(yaml).toContain('订阅自定义名')
+    expect(yaml).not.toContain('🇭🇰 香港主力')
 
-    // 复原
-    await call(`/api/node-groups/${defaultGroupId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ selections: nodeKeys.map((key, index) => ({ node_key: key, position: index })) }),
-    })
-    await call('/api/nodes/edit', {
-      method: 'POST',
-      body: JSON.stringify({ node_key: hkKey, display_name: null }),
-    })
-  }, 120_000)
-
-  test('组内节点 enabled=false 不参与输出，预览同源', async () => {
-    const disabled = await call(`/api/node-groups/${defaultGroupId}`, {
+    await call(`/api/profiles/${profileId}`, {
       method: 'PUT',
       body: JSON.stringify({
-        selections: nodeKeys.map((key, index) => ({ node_key: key, position: index, enabled: key !== jpKey })),
+        selections: [
+          { node_key: hkKey, position: 0, name_override: null },
+          { node_key: jpKey, position: 1 },
+        ],
       }),
     })
-    expect(disabled.status).toBe(200)
-    await disabled.arrayBuffer()
+    const yaml2 = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })).text()
+    expect(yaml2).toContain('🇭🇰 香港主力')
+  })
 
-    const sub = await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })
-    const text = await sub.text()
-    expect(sub.status).toBe(200)
-    expect(text).toContain('香港 01')
-    expect(text).not.toContain('日本 02')
-    expect(text).toContain('新加坡 03')
+  test('订阅内节点 enabled=false 不参与输出，排序与预览同源', async () => {
+    const upd = await call(`/api/profiles/${profileId}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        selections: [
+          { node_key: sgKey, position: 0, enabled: true },
+          { node_key: hkKey, position: 1, enabled: false },
+          { node_key: jpKey, position: 2, enabled: true },
+        ],
+      }),
+    })
+    expect(upd.status).toBe(200)
+    await upd.arrayBuffer()
+
+    // 仅改名不传 selections 时保留原有绑定
+    const rename = await call(`/api/profiles/${profileId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name: '测试订阅改名', enabled: true }),
+    })
+    expect(rename.status).toBe(200)
+    await rename.arrayBuffer()
+
+    const yaml = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })).text()
+    expect(yaml).not.toContain('🇭🇰 香港主力')
+    expect(yaml.indexOf('新加坡 03')).toBeLessThan(yaml.indexOf('日本 02'))
 
     const preview = await json(
       await call(`/api/profiles/${profileId}/preview`, {
@@ -263,78 +241,16 @@ describe('节点分组与订阅绑定', () => {
         body: JSON.stringify({ target: 'mihomo' }),
       }),
     )
-    expect(preview.stats.nodes).toBe(2)
-    expect(String(preview.content)).not.toContain('日本 02')
+    expect(preview.content).toBe(yaml)
 
-    const listRes = await json(await call(`/api/node-groups?profileId=${profileId}`))
-    const grp = (listRes.groups as { id: number; nodes: { node_key: string; enabled: number }[] }[]).find(
-      (g) => g.id === defaultGroupId,
-    )!
-    expect(grp.nodes.filter((r) => r.enabled === 1).length).toBe(2)
-    expect(grp.nodes.find((r) => r.node_key === jpKey)?.enabled).toBe(0)
-  }, 120_000)
-
-  test('多节点分组 + 分组排序 + 同名冲突校验 + 输出顺序一致', async () => {
-    // 把默认分组改为「香港专线」只含香港节点，再新建「日新节点」
-    const rename = await call(`/api/node-groups/${defaultGroupId}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        name: '香港专线',
-        selections: [{ node_key: hkKey, position: 0, enabled: true }],
+    const sb = await (await call(`/${profileToken}?target=singbox`)).text()
+    const sbPreview = await json(
+      await call(`/api/profiles/${profileId}/preview`, {
+        method: 'POST',
+        body: JSON.stringify({ target: 'singbox' }),
       }),
-    })
-    expect(rename.status).toBe(200)
-    await rename.arrayBuffer()
-
-    // 同订阅重名分组应返回 409
-    const dup = await call('/api/node-groups', {
-      method: 'POST',
-      body: JSON.stringify({ profile_id: profileId, name: '香港专线' }),
-    })
-    expect(dup.status).toBe(409)
-    await dup.arrayBuffer()
-
-    const created2 = await call('/api/node-groups', {
-      method: 'POST',
-      body: JSON.stringify({
-        profile_id: profileId,
-        name: '日新节点',
-        selections: [
-          { node_key: jpKey, position: 0, enabled: true },
-          { node_key: sgKey, position: 1, enabled: true },
-        ],
-      }),
-    })
-    expect(created2.status).toBe(201)
-    const group2Id = (await json(created2)).id
-
-    // 默认顺序：香港专线在前，日新节点在后
-    const yaml1 = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
-    expect(yaml1).toContain('- name: 选择')
-    expect(yaml1.indexOf('- 香港专线')).toBeLessThan(yaml1.indexOf('- 日新节点'))
-
-    // 调整分组排序：把「日新节点」排到「香港专线」前面
-    const reorder = await call('/api/node-groups/reorder', {
-      method: 'PUT',
-      body: JSON.stringify({ profile_id: profileId, group_ids: [group2Id, defaultGroupId] }),
-    })
-    expect(reorder.status).toBe(200)
-    await reorder.arrayBuffer()
-
-    const yaml2 = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
-    expect(yaml2.indexOf('- 日新节点')).toBeLessThan(yaml2.indexOf('- 香港专线'))
-
-    // sing-box 1.14+ 同样体现多分组 selector 顺序
-    const sbRes = await call(`/${profileToken}?target=singbox`, { headers: { 'user-agent': 'sing-box 1.14' } })
-    const sb = await json(sbRes)
-    const selector = (sb.outbounds as { tag: string; outbounds?: string[] }[]).find((o) => o.tag === '选择')!
-    expect(selector.outbounds).toEqual(['日新节点', '香港专线', 'direct'])
-
-    // 删除新建分组后自动回到单分组（无需顶层「选择」）
-    const del = await call(`/api/node-groups/${group2Id}`, { method: 'DELETE' })
-    expect(del.status).toBe(200)
-    await del.arrayBuffer()
-    const yaml3 = await (await call(`/${profileToken}`, { headers: { 'user-agent': 'clash-verge/1.7' } })).text()
-    expect(yaml3).toContain('MATCH,香港专线')
-  }, 120_000)
+    )
+    expect(sbPreview.content).toBe(sb)
+    expect(sb.indexOf('新加坡 03')).toBeLessThan(sb.indexOf('日本 02'))
+  })
 })

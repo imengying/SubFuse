@@ -105,7 +105,7 @@ export function renderDashboard(
     {
       class: 'btn btn-tonal',
       attrs: { type: 'button' },
-      on: { click: () => navigate(state.sources.length ? 'subscriptions' : 'nodes', !state.sources.length || !state.profiles.length) },
+      on: { click: () => navigate(state.sources.length ? (!state.profiles.length ? 'profiles' : 'subscriptions') : 'nodes', !state.sources.length || !state.profiles.length) },
     },
     el('span', { text: !state.sources.length ? '导入' : !state.profiles.length ? '新建订阅' : '订阅链接' }),
     icon(ICONS.arrowRight, 17),

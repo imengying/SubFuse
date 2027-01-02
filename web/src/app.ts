@@ -10,19 +10,19 @@ import { renderLogin } from './views/login'
 import { renderDashboard } from './views/dashboard'
 import { renderSources } from './views/sources'
 import { renderNodes, type NodesViewState } from './views/nodes'
-import { renderNodeGroups, type NodeGroupsViewState } from './views/node-groups'
+import { renderProfiles, type ProfilesViewState } from './views/profiles'
 import { renderSubscriptions } from './views/subscriptions'
 import { renderPreview, type PreviewState } from './views/preview'
 import { renderSettings } from './views/settings'
 import type { AppState, NodeItem } from './types'
 
-type PageId = 'dashboard' | 'sources' | 'nodes' | 'node-groups' | 'subscriptions' | 'preview' | 'settings'
+type PageId = 'dashboard' | 'sources' | 'nodes' | 'profiles' | 'subscriptions' | 'preview' | 'settings'
 
 const NAV: { id: PageId; label: string; icon: string; activeIcon: string }[] = [
   { id: 'dashboard', label: '仪表板', icon: ICONS.dashboard, activeIcon: ICONS_ACTIVE.dashboard },
   { id: 'sources', label: '源管理', icon: ICONS.layers, activeIcon: ICONS_ACTIVE.layers },
   { id: 'nodes', label: '节点池', icon: ICONS.nodes, activeIcon: ICONS_ACTIVE.nodes },
-  { id: 'node-groups', label: '节点分组', icon: ICONS.folder, activeIcon: ICONS_ACTIVE.folder },
+  { id: 'profiles', label: '订阅管理', icon: ICONS.folder, activeIcon: ICONS_ACTIVE.folder },
   { id: 'subscriptions', label: '订阅链接', icon: ICONS.link, activeIcon: ICONS_ACTIVE.link },
   { id: 'preview', label: '配置预览', icon: ICONS.code, activeIcon: ICONS_ACTIVE.code },
   { id: 'settings', label: '设置', icon: ICONS.gear, activeIcon: ICONS_ACTIVE.gear },
@@ -63,8 +63,8 @@ export function bootApp(root: HTMLElement): void {
     visible: 100,
   }
   const previewView: PreviewState = { profileId: null, target: 'mihomo' }
-  // 节点分组页的可折叠区展开状态与订阅筛选：留在 App 层，reload 后不收起
-  const nodeGroupsView: NodeGroupsViewState = { profileId: 'all', expandedGroups: new Set<number>(), pending: new Set(), mode: 'bind', sortGroupId: null }
+  // 订阅管理页的可折叠区展开状态：留在 App 层，reload 后不收起
+  const profilesView: ProfilesViewState = { expandedProfiles: new Set<number>(), pending: new Set(), mode: 'manage', sortProfileId: null }
 
   let stateRequest = 0
   let nodesRequest = 0
@@ -75,10 +75,10 @@ export function bootApp(root: HTMLElement): void {
     nodes = nodesView.nodes = []
     nodesView.selected.clear()
     nodesView.search = nodesView.protocol = nodesView.status = ''
-    nodesView.sourceId = nodeGroupsView.profileId = 'all'
-    nodeGroupsView.expandedGroups.clear()
-    nodeGroupsView.mode = 'bind'
-    nodeGroupsView.sortGroupId = null
+    nodesView.sourceId = 'all'
+    profilesView.expandedProfiles.clear()
+    profilesView.mode = 'manage'
+    profilesView.sortProfileId = null
     previewView.profileId = null
   }
 
@@ -154,7 +154,7 @@ export function bootApp(root: HTMLElement): void {
   function navCount(id: PageId): number | null {
     if (!state) return null
     if (id === 'sources' && state.sources.length > 0) return state.sources.length
-    if (id === 'node-groups' && state.nodeGroups.length > 0) return state.nodeGroups.length
+    if (id === 'profiles' && state.profiles.length > 0) return state.profiles.length
     if (id === 'subscriptions' && state.profiles.length > 0) return state.profiles.length
     return null
   }
@@ -304,10 +304,8 @@ export function bootApp(root: HTMLElement): void {
       case 'nodes':
         nodesView.nodes = nodes
         return renderNodes(api, state, nodesView, reload, create)
-      case 'node-groups':
-        return renderNodeGroups(api, state, nodes, nodeGroupsView, reload, syncStateSilent, (next) =>
-          navigate(next as PageId),
-        )
+      case 'profiles':
+        return renderProfiles(api, state, nodes, profilesView, reload, syncStateSilent, create)
       case 'subscriptions':
         return renderSubscriptions(api, state, reload, create)
       case 'preview':
@@ -339,11 +337,11 @@ export function bootApp(root: HTMLElement): void {
     }
     syncShell()
     const shouldAnimate = opts.animate ?? (isFreshShell || renderedPage !== page)
-    if (nodeGroupsView.pending.size) {
+    if (profilesView.pending.size) {
       const target = page
-      const waiting = el('div', { class: 'muted text-sm', text: '正在保存分组…', attrs: { role: 'status' } })
+      const waiting = el('div', { class: 'muted text-sm', text: '正在保存订阅…', attrs: { role: 'status' } })
       shell.main.replaceChildren(waiting)
-      void Promise.allSettled(nodeGroupsView.pending).then(() => {
+      void Promise.allSettled(profilesView.pending).then(() => {
         if (waiting.isConnected && target === page) render(opts)
       })
       return

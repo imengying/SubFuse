@@ -20,6 +20,7 @@ export interface SourceRow {
   stale_count: number
   created_at: number
   updated_at: number
+  url?: string | null
   has_url?: boolean
 }
 
@@ -37,6 +38,15 @@ export interface NodeItem {
   source_id: number
   source_name?: string
   parse_warning: string | null
+  edited: boolean
+}
+
+export interface ProfileNodeRow {
+  profile_id: number
+  node_key: string
+  position: number
+  name_override: string | null
+  enabled: number
 }
 
 export interface ProfileBundle {
@@ -46,35 +56,15 @@ export interface ProfileBundle {
   enabled: boolean
   revision: number
   sort_order: number
-  group_count: number
   node_count: number
+  nodes: ProfileNodeRow[]
   created_at: number
   updated_at: number
-}
-
-export interface NodeGroupNodeRow {
-  group_id: number
-  node_key: string
-  position: number
-  name_override: string | null
-  enabled: number
-}
-
-export interface NodeGroupBundle {
-  id: number
-  profile_id: number
-  profile_name: string
-  name: string
-  position: number
-  created_at: number
-  updated_at: number
-  nodes: NodeGroupNodeRow[]
 }
 
 export interface AppState {
   sources: SourceRow[]
   profiles: ProfileBundle[]
-  nodeGroups: NodeGroupBundle[]
   appName: string
   turnstileSiteKey?: string
   masterKeyConfigured: boolean
@@ -83,8 +73,7 @@ export interface AppState {
 }
 
 export interface ImpactPreview {
-  profiles: { id: number; name: string; removed_nodes: number; emptied_groups: string[] }[]
-  groups: { id: number; name: string; profile_id: number; removed_members: number; remaining_members: number }[]
+  profiles: { id: number; name: string; removed_nodes: number; remaining_nodes: number }[]
   removed_bindings: number
   will_delete_nodes: number
   affected_profile_ids?: number[]

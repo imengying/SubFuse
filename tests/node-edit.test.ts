@@ -130,20 +130,13 @@ describe('节点编辑', () => {
 
     const created = await call('/api/profiles', {
       method: 'POST',
-      body: JSON.stringify({ name: '订阅' }),
-    })
-    expect(created.status).toBe(201)
-    profileId = (await json(created)).id
-    const groupRes = await call('/api/node-groups', {
-      method: 'POST',
       body: JSON.stringify({
-        profile_id: profileId,
-        name: '测试分组',
+        name: '订阅',
         selections: [hkKey, jpKey, sgKey].map((key, index) => ({ node_key: key, position: index })),
       }),
     })
-    expect(groupRes.status).toBe(201)
-    await groupRes.arrayBuffer()
+    expect(created.status).toBe(201)
+    profileId = (await json(created)).id
     const profiles = (await json(await call('/api/profiles'))).profiles as { id: number; token: string }[]
     profileToken = profiles.find((p) => p.id === profileId)!.token
   }, 120_000)
@@ -189,24 +182,14 @@ describe('节点编辑', () => {
     expect(keys).toContain(newKey)
     expect(keys).not.toContain(hkKey)
 
-    // 绑定跟着搬走了：节点分组里的绑定已迁到新 key，订阅输出端口已更新
+    // 绑定跟着搬走了：profile_nodes 里的绑定已迁到新 key，订阅输出端口已更新
     const binding = await db
-      .prepare(
-        `SELECT ngn.node_key
-           FROM node_group_nodes ngn
-           JOIN node_groups g ON g.id = ngn.group_id
-          WHERE g.profile_id = ? AND ngn.node_key = ?`,
-      )
+      .prepare('SELECT node_key FROM profile_nodes WHERE profile_id = ? AND node_key = ?')
       .bind(profileId, newKey)
       .first<{ node_key: string }>()
     expect(binding?.node_key).toBe(newKey)
     const stale = await db
-      .prepare(
-        `SELECT ngn.node_key
-           FROM node_group_nodes ngn
-           JOIN node_groups g ON g.id = ngn.group_id
-          WHERE g.profile_id = ? AND ngn.node_key = ?`,
-      )
+      .prepare('SELECT node_key FROM profile_nodes WHERE profile_id = ? AND node_key = ?')
       .bind(profileId, hkKey)
       .first<{ node_key: string }>()
     expect(stale).toBeNull()
