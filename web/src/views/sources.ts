@@ -37,7 +37,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
       attrs: { type: 'number', min: 1, max: 10080 },
     }) as HTMLInputElement
     intervalInput.value = String(source?.fetch_interval_minutes ?? 720)
-    const uaInput = textInput(source?.user_agent ?? '', '可选，自定义 User-Agent')
+    const uaInput = textInput(source?.user_agent ?? '', '留空默认 FlClash')
     const manualContentInput = textareaInput('', '粘贴节点链接、Base64 或 Clash YAML（可选）')
     const errorHost = el('div')
 

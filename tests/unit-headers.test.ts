@@ -21,6 +21,28 @@ describe('subscription headers', () => {
     expect(millis.expire).toBe(1893456000)
   })
 
+  test('parses userinfo with mixed case, commas, scientific notation, date expire, and negative clamp', () => {
+    const mixed = parseUserinfo('Upload=1.5; Download=2.4e3; Total=1.073741824E10; Expire=2027-01-27')
+    expect(mixed).toEqual({
+      upload: 1,
+      download: 2400,
+      total: 10737418240,
+      expire: Math.floor(Date.parse('2027-01-27T00:00:00Z') / 1000),
+    })
+
+    const comma = parseUserinfo('upload=-50, download="200", total=99999999999999999999, expire=2027-01-27 19:56:00')
+    expect(comma.upload).toBe(0)
+    expect(comma.download).toBe(200)
+    expect(comma.total).toBe(Number.MAX_SAFE_INTEGER)
+    expect(comma.expire).toBe(Math.floor(Date.parse('2027-01-27T19:56:00Z') / 1000))
+
+    const junk = parseUserinfo('upload=bad; download=; total=100; expire=null; other=1')
+    expect(junk).toEqual({ total: 100 })
+
+    const zeroExpire = parseUserinfo('upload=0; download=0; total=500; expire=0')
+    expect(zeroExpire).toEqual({ upload: 0, download: 0, total: 500, expire: 0 })
+  })
+
   test('serializes and aggregates', () => {
     expect(serializeUserinfo({ upload: 1, total: 10 })).toBe('upload=1; total=10')
     const agg = aggregateUserinfo([

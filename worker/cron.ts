@@ -10,6 +10,25 @@ import { parseUserinfo } from './subscription/headers'
 import { wasmParseSources } from './wasm/glue'
 import { pregenerateProfiles } from './pregenerate'
 
+/** 默认上游抓取 UA，对齐最新版 FlClash，避免机场按默认/未知 UA 返回 403 或隐藏流量头 */
+export const DEFAULT_FETCH_UA = 'FlClash/v0.9.7'
+
+function formatUpstreamStatusError(status: number, headers: Record<string, string>, body: string): string {
+  if (status === 403) {
+    const head = body.slice(0, 4096)
+    const isWaf =
+      Boolean(headers['cf-mitigated']) ||
+      /just a moment|attention required|cf-browser-verification|challenge-platform/i.test(head)
+    return isWaf
+      ? '上游返回 403（被 Cloudflare / WAF 防护拦截）'
+      : '上游返回 403（可尝试在编辑源中自定义 User-Agent）'
+  }
+  if (status === 401) return '上游返回 401（订阅凭据无效或已过期）'
+  if (status === 404) return '上游返回 404（订阅地址不存在或已失效）'
+  if (status === 429) return '上游返回 429（请求过于频繁，请稍后重试）'
+  return `上游返回 ${status}`
+}
+
 export interface RefreshOneResult {
   source_id: number
   ok: boolean
@@ -40,10 +59,12 @@ export async function refreshOneSource(env: Env, source: SourceRow): Promise<Ref
   const now = Date.now()
   try {
     const fetched = await safeFetchText(url, {
-      userAgent: source.user_agent ?? 'SubFuse/0.1',
+      userAgent: source.user_agent?.trim() || DEFAULT_FETCH_UA,
       timeoutMs: 15000,
     })
-    if (fetched.status < 200 || fetched.status >= 300) throw new Error(`上游返回 ${fetched.status}`)
+    if (fetched.status < 200 || fetched.status >= 300) {
+      throw new Error(formatUpstreamStatusError(fetched.status, fetched.headers, fetched.text))
+    }
 
     const parsed = wasmParseSources({
       sources: [{ source_id: source.id, name: source.name, kind: 'remote', format_hint: null, content: fetched.text }],
@@ -56,7 +77,9 @@ export async function refreshOneSource(env: Env, source: SourceRow): Promise<Ref
       throw new Error('上游内容未解析出有效节点，已保留原节点，请检查订阅地址和有效期')
     }
     const stats = await refreshSourceNodes(env, masterKey, source.id, result.nodes, result.warnings, 'replace')
-    const userinfo = parseUserinfo(fetched.headers['subscription-userinfo'])
+    const userinfo = parseUserinfo(
+      fetched.headers['subscription-userinfo'] ?? fetched.headers['x-subscription-userinfo'],
+    )
 
     await env.DB.prepare(
       `UPDATE sources SET userinfo_upload = ?, userinfo_download = ?, userinfo_total = ?, userinfo_expire = ?,

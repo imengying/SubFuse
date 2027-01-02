@@ -11,23 +11,27 @@ export interface SubscriptionUserinfo {
 }
 
 export function parseUserinfo(header: string | null | undefined): SubscriptionUserinfo {
-  const info: Record<string, number> = {}
-  if (!header) return {}
-  for (const part of header.split(';')) {
-    const [rawKey, rawValue] = part.split('=').map((s) => s.trim())
-    if (!rawKey || !rawValue) continue
-    const value = decodeURIComponentSafe(rawValue)
-    const numeric = parseNumeric(value)
-    if (numeric !== undefined) {
-      info[rawKey] = rawKey === 'expire' ? normalizeExpire(numeric) ?? numeric : numeric
+  const info: SubscriptionUserinfo = {}
+  if (!header) return info
+  for (const part of header.split(/[;,]/)) {
+    const eq = part.indexOf('=')
+    if (eq <= 0) continue
+    const key = part.slice(0, eq).trim().toLowerCase()
+    const rawValue = part.slice(eq + 1).trim()
+    if (!rawValue) continue
+    const value = decodeURIComponentSafe(rawValue).replace(/^["']|["']$/g, '').trim()
+    if (!value) continue
+
+    if (key === 'expire') {
+      const numeric = parseNonNegativeInt(value)
+      const parsed = numeric !== undefined ? normalizeExpire(numeric) ?? numeric : parseExpireDate(value)
+      if (parsed !== undefined) info.expire = parsed
+    } else if (key === 'upload' || key === 'download' || key === 'total') {
+      const bytes = parseTrafficBytes(value)
+      if (bytes !== undefined) info[key] = bytes
     }
   }
-  return {
-    upload: info.upload,
-    download: info.download,
-    total: info.total,
-    expire: info.expire,
-  }
+  return info
 }
 
 function decodeURIComponentSafe(s: string): string {
@@ -38,11 +42,19 @@ function decodeURIComponentSafe(s: string): string {
   }
 }
 
-function parseNumeric(value: string): number | undefined {
+function parseNonNegativeInt(value: string): number | undefined {
   if (!/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value)) return undefined
   const n = Number(value)
   if (!Number.isFinite(n) || n < 0) return undefined
-  return Math.floor(n)
+  return Math.min(Math.floor(n), Number.MAX_SAFE_INTEGER)
+}
+
+function parseTrafficBytes(value: string): number | undefined {
+  if (!/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value)) return undefined
+  const n = Number(value)
+  if (!Number.isFinite(n)) return undefined
+  if (n <= 0) return 0
+  return Math.min(Math.floor(n), Number.MAX_SAFE_INTEGER)
 }
 
 const MIN_EXPIRE_S = 946684800
@@ -53,6 +65,16 @@ function normalizeExpire(value: number): number | undefined {
   if (n > MIN_EXPIRE_S && n <= MAX_EXPIRE_S) return n
   if (n > MIN_EXPIRE_S * 1000 && n <= MAX_EXPIRE_S * 1000) return Math.floor(n / 1000)
   return undefined
+}
+
+function parseExpireDate(value: string): number | undefined {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i.exec(value)
+  if (!m) return undefined
+  const [, y, mo, d, hh = '00', mm = '00', ss = '00', tz = 'Z'] = m
+  const iso = `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}T${hh.padStart(2, '0')}:${mm.padStart(2, '0')}:${ss.padStart(2, '0')}${tz.toUpperCase()}`
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return undefined
+  return normalizeExpire(Math.floor(ms / 1000))
 }
 
 export function serializeUserinfo(info: SubscriptionUserinfo): string | null {

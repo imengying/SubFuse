@@ -43,11 +43,11 @@ export interface SafeFetchResult {
 }
 
 const DEFAULT_TIMEOUT_MS = 15000
-const DEFAULT_MAX_REDIRECTS = 3
+const DEFAULT_MAX_REDIRECTS = 5
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024
 const DEFAULT_MAX_RETRIES = 2
 const RETRYABLE_STATUS = new Set([500, 502, 503, 504, 429])
-const ACCEPT_HEADER = 'text/plain, application/yaml, application/x-yaml, */*;q=0.8'
+const ACCEPT_HEADER = '*/*'
 const RESERVED_REQUEST_HEADERS = new Set(['user-agent', 'accept'])
 
 function headersToRecord(headers: Headers): Record<string, string> {
@@ -123,7 +123,11 @@ export async function safeFetchText(inputUrl: string, options: SafeFetchOptions)
     if (attemptTimeout === null) break
 
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), attemptTimeout)
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, attemptTimeout)
     try {
       const result = await fetchFollowingRedirects(inputUrl, {
         controller,
@@ -142,8 +146,8 @@ export async function safeFetchText(inputUrl: string, options: SafeFetchOptions)
       if (err instanceof FetchBlockedError || err instanceof TooManyRedirectsError || err instanceof ResponseTooLargeError) {
         throw err
       }
-      lastError = err
-      if (attempt >= maxRetries) break
+      lastError = timedOut ? new Error('上游请求超时') : err
+      if (timedOut || attempt >= maxRetries) break
     }
   }
   throw lastError instanceof Error ? lastError : new Error('上游抓取失败')
@@ -158,6 +162,7 @@ interface RedirectContext {
 
 async function fetchFollowingRedirects(startUrl: string, ctx: RedirectContext): Promise<SafeFetchResult> {
   let currentUrl = startUrl
+  let carriedUserinfo: string | null = null
   for (let hop = 0; hop <= ctx.maxRedirects; hop += 1) {
     const check = validatePublicHttpUrl(currentUrl)
     if (!check.ok) throw new FetchBlockedError(check.reason)
@@ -170,7 +175,10 @@ async function fetchFollowingRedirects(startUrl: string, ctx: RedirectContext): 
     })
 
     if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get('location')
+      const hopUserinfo =
+        response.headers.get('subscription-userinfo') ?? response.headers.get('x-subscription-userinfo')
+      if (hopUserinfo) carriedUserinfo = hopUserinfo
+      const location = response.headers.get('location')?.trim()
       if (!location) throw new FetchBlockedError('重定向缺少 Location')
       if (hop === ctx.maxRedirects) throw new TooManyRedirectsError('重定向次数过多')
       const next = new URL(location, currentUrl).toString()
@@ -182,9 +190,13 @@ async function fetchFollowingRedirects(startUrl: string, ctx: RedirectContext): 
     }
 
     const text = await readBodyWithLimit(response, ctx.budget)
+    const headers = headersToRecord(response.headers)
+    if (carriedUserinfo && !headers['subscription-userinfo'] && !headers['x-subscription-userinfo']) {
+      headers['subscription-userinfo'] = carriedUserinfo
+    }
     return {
       status: response.status,
-      headers: headersToRecord(response.headers),
+      headers,
       text,
       finalUrl: currentUrl,
     }

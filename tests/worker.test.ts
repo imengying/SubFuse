@@ -457,9 +457,13 @@ describe('SubFuse Worker 集成链路', () => {
   test('远端源刷新：抓取 → 解析 → 节点入池 → 到期判断', async () => {
     const remoteUrl = 'https://upstream.example.com/sub?token=abc'
     let hits = 0
+    let lastUa = ''
+    let lastAccept = ''
     setOutboundHandler((request) => {
       if (request.url.startsWith('https://upstream.example.com/')) {
         hits += 1
+        lastUa = request.headers.get('user-agent') ?? ''
+        lastAccept = request.headers.get('accept') ?? ''
         return new Response(SAMPLE_URI_SUB, {
           status: 200,
           headers: {
@@ -482,6 +486,8 @@ describe('SubFuse Worker 集成链路', () => {
     expect(createdBody.refresh?.stats?.added).toBe(3)
     expect(createdBody.refresh?.format).toBe('uri')
     expect(hits).toBe(1)
+    expect(lastUa).toBe('FlClash/v0.9.7')
+    expect(lastAccept).toBe('*/*')
 
     const refreshed = await call(`/api/sources/${remoteId}/refresh`, { method: 'POST' })
     expect(refreshed.status).toBe(200)
@@ -556,6 +562,66 @@ describe('SubFuse Worker 集成链路', () => {
     expect(del.status).toBe(200)
     await del.arrayBuffer()
     resetOutboundHandler()
+  })
+
+  test('远端源重定向保留流量头、兼容 X-Subscription-Userinfo 并区分 403 提示', async () => {
+    setOutboundHandler((request) => {
+      if (request.url === 'https://redirect.example.com/sub') {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location: 'https://cdn.example.com/final.txt',
+            'x-subscription-userinfo': 'Upload=100; Download=200; Total=1000; Expire=2027-01-27',
+          },
+        })
+      }
+      if (request.url === 'https://cdn.example.com/final.txt') {
+        return new Response(SAMPLE_URI_SUB, { status: 200, headers: { 'content-type': 'text/plain' } })
+      }
+      if (request.url === 'https://waf.example.com/sub') {
+        return new Response('<html><title>Just a moment...</title></html>', {
+          status: 403,
+          headers: { 'cf-mitigated': 'challenge' },
+        })
+      }
+      if (request.url === 'https://ua-gate.example.com/sub') {
+        return new Response('Forbidden', { status: 403 })
+      }
+      return new Response('unexpected', { status: 500 })
+    })
+
+    const redirRes = await call('/api/sources', {
+      method: 'POST',
+      body: JSON.stringify({ name: '重定向源', kind: 'remote', url: 'https://redirect.example.com/sub' }),
+    })
+    expect(redirRes.status).toBe(201)
+    const redir = await json(redirRes)
+    expect(redir.refresh?.ok).toBe(true)
+
+    const sources = await json(await call('/api/sources'))
+    const redirRow = (sources.sources as Json[]).find((s) => s.id === redir.id)
+    expect(redirRow?.userinfo_upload).toBe(100)
+    expect(redirRow?.userinfo_download).toBe(200)
+    expect(redirRow?.userinfo_total).toBe(1000)
+    expect(redirRow?.userinfo_expire).toBe(Math.floor(Date.parse('2027-01-27T00:00:00Z') / 1000))
+
+    const wafRes = await call('/api/sources', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'WAF 源', kind: 'remote', url: 'https://waf.example.com/sub' }),
+    })
+    expect(wafRes.status).toBe(201)
+    const waf = await json(wafRes)
+    expect(waf.refresh?.ok).toBe(false)
+    expect(waf.refresh?.error).toContain('Cloudflare / WAF')
+
+    const gateRes = await call('/api/sources', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'UA 限制源', kind: 'remote', url: 'https://ua-gate.example.com/sub' }),
+    })
+    expect(gateRes.status).toBe(201)
+    const gate = await json(gateRes)
+    expect(gate.refresh?.ok).toBe(false)
+    expect(gate.refresh?.error).toContain('User-Agent')
   })
 
   test('远端源抓取失败：记录 last_error 且不产生节点', async () => {
