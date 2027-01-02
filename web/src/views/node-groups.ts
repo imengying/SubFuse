@@ -490,7 +490,7 @@ export function renderNodeGroups(
           }
           saveBindings()
         }
-        bindAllBtn = button({ label: '绑定全部可用节点', size: 'sm', onClick: () => changeSelection(false) })
+        bindAllBtn = button({ label: '绑定全部可用节点', variant: 'tonal', size: 'sm', onClick: () => changeSelection(false) })
         invertBtn = button({ label: '反选结果', size: 'sm', onClick: () => changeSelection(true) })
         clearBtn = button({
           label: '清空分组', size: 'sm',

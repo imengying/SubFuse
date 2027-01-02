@@ -105,7 +105,8 @@ describe('样式约束（回归护栏）', () => {
 
   test('滚动条占位不给 body 重复补偿（只在 html 与各自内部滚动容器上）', () => {
     // body 一旦再补一次占位，弹窗开合会让整页横跳几像素
-    const bodyBlock = appCss.slice(appCss.indexOf('body {'), appCss.indexOf('body::before'))
+    const bodyStart = appCss.indexOf('body {')
+    const bodyBlock = appCss.slice(bodyStart, appCss.indexOf('}', bodyStart) + 1)
     expect(bodyBlock).not.toContain('scrollbar-gutter')
     expect(appCss).toContain('scrollbar-gutter: stable')
   })
@@ -124,8 +125,8 @@ describe('首屏主题脚本', () => {
     expect(indexHtml).toContain("localStorage.getItem('subfuse-theme')")
     expect(indexHtml).toContain("data-theme")
     expect(indexHtml).toContain("(prefers-color-scheme: light)")
-    expect(indexHtml).toContain("#0a0a0a")
-    expect(indexHtml).toContain("#eef2f8")
+    expect(indexHtml).toContain("#111318")
+    expect(indexHtml).toContain("#f0f4f9")
   })
 
   test('内联脚本在样式/模块脚本之前执行', () => {

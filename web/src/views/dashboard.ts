@@ -1,6 +1,6 @@
-/** 仪表板：SubBoost 风格顶部状态横幅 + 4 卡 KPI + 协议进度条 + 源健康 + 快捷操作。 */
+/** 仪表板：MD3 顶部状态横幅 + 4 卡 KPI + 协议分布 + 源健康。 */
 import { el, icon, ICONS } from '../ui/dom'
-import { asyncButton, attachSpotlight, badge, card, emptyState } from '../ui/parts'
+import { asyncButton, badge, card, emptyState } from '../ui/parts'
 import { protocolBadge } from '../ui/components'
 import { formatRelative } from '../ui/format'
 import { summarizeUsage } from '../ui/usage'
@@ -103,7 +103,7 @@ export function renderDashboard(
   const gotoSubs = el(
     'button',
     {
-      class: 'btn',
+      class: 'btn btn-tonal',
       attrs: { type: 'button' },
       on: { click: () => navigate(state.sources.length ? 'subscriptions' : 'nodes', !state.sources.length || !state.profiles.length) },
     },
@@ -116,7 +116,7 @@ export function renderDashboard(
     { class: 'card hero-card' },
     el(
       'div',
-      { class: 'spotlight-content hero-layout' },
+      { class: 'hero-layout' },
       el(
         'div',
         { class: 'hero-info' },
@@ -127,8 +127,6 @@ export function renderDashboard(
       el('div', { class: 'hero-actions' }, refreshAll, gotoSubs),
     ),
   )
-  attachSpotlight(heroCard, failedSources.length > 0 ? 'var(--glow-warning)' : undefined)
-
   // 4 张 KPI 指标卡（可点击直达对应管理页）
   const statCard = (opts: {
     label: string
@@ -141,7 +139,7 @@ export function renderDashboard(
     const inner = el(
       'button',
       {
-        class: 'spotlight-content stat-btn',
+        class: 'stat-btn',
         attrs: { type: 'button' },
         on: { click: () => navigate(opts.targetPage) },
       },
@@ -154,9 +152,7 @@ export function renderDashboard(
       el('div', { class: 'stat-value', text: String(opts.value) }),
       el('div', { class: 'stat-hint', text: opts.hint }),
     )
-    const box = el('div', { class: 'card stat-card' }, inner)
-    attachSpotlight(box)
-    return box
+    return el('div', { class: 'card stat-card' }, inner)
   }
 
   const stats = el(

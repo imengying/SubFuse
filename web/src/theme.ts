@@ -7,8 +7,8 @@ export const THEME_ATTRIBUTE = 'data-theme'
 export const DEFAULT_THEME: ThemeName = 'dark'
 export const SYSTEM_THEME_QUERY = '(prefers-color-scheme: light)'
 export const THEME_META_COLORS: Record<ThemeName, string> = {
-  dark: '#0a0a0a',
-  light: '#eef2f8',
+  dark: '#111318',
+  light: '#f0f4f9',
 }
 
 export function parseTheme(value: unknown): ThemeName | null {

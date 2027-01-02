@@ -99,9 +99,8 @@ export function brandLogo(size = 28): SVGSVGElement {
   grad.setAttribute('y2', '60')
   grad.setAttribute('gradientUnits', 'userSpaceOnUse')
   for (const [offset, color] of [
-    ['0%', '#6366f1'],
-    ['55%', '#3b82f6'],
-    ['100%', '#0ea5e9'],
+    ['0%', '#1a73e8'],
+    ['100%', '#0b57d0'],
   ]) {
     const stop = document.createElementNS(ns, 'stop')
     stop.setAttribute('offset', offset)

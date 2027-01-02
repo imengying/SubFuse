@@ -1,7 +1,6 @@
-/** 登录页：居中品牌 Logo + SubBoost 聚光灯卡片 + 用户名/密码 + 可选 Turnstile。 */
+/** 登录页：居中品牌 Logo + MD3 卡片 + 用户名/密码 + 可选 Turnstile。 */
 import { brandLogo, el, icon, ICONS } from '../ui/dom'
 import { asyncButton, button, field, note, textInput } from '../ui/components'
-import { attachSpotlight } from '../ui/parts'
 import { createTurnstileWidget, type TurnstileWidget } from '../ui/turnstile'
 import { apiErrorMessage, type ApiClient } from '../api'
 import { applyTheme, getCurrentTheme, persistTheme, type ThemeName } from '../theme'
@@ -91,7 +90,7 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
     label: '',
     iconPath: getCurrentTheme() === 'dark' ? ICONS.sun : ICONS.moon,
     title: getCurrentTheme() === 'dark' ? '切换到浅色主题' : '切换到深色主题',
-    variant: 'outline',
+    variant: 'quiet',
     onClick: () => {
       const next: ThemeName = getCurrentTheme() === 'dark' ? 'light' : 'dark'
       persistTheme(next)
@@ -124,7 +123,7 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
 
   const formInner = el(
     'div',
-    { class: 'spotlight-content login-fields' },
+    { class: 'login-fields' },
     field({ label: '用户名' }, username),
     field({ label: '密码' }, password),
     widget ? widget.element : null,
@@ -146,8 +145,6 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
     },
     formInner,
   )
-  attachSpotlight(form)
-
   const column = el('div', { class: 'login-column' }, brand, form)
   const wrap = el('div', { class: 'login-wrap animate-page-in' }, themeToggle, column)
   queueMicrotask(() => username.focus())

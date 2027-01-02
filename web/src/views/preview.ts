@@ -64,7 +64,7 @@ export function renderPreview(
       'div',
       { class: 'row-wrap' },
       el('button', {
-        class: 'btn btn-sm',
+        class: 'btn btn-tonal btn-sm',
         text: '复制内容',
         attrs: { type: 'button' },
         on: {

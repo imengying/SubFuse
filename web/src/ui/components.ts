@@ -9,7 +9,7 @@ import { protocolClass } from './format'
 export interface ButtonOptions {
   label: string
   onClick?: (event: MouseEvent) => void | Promise<void>
-  variant?: 'outline' | 'primary' | 'danger' | 'quiet'
+  variant?: 'outline' | 'primary' | 'tonal' | 'danger' | 'quiet'
   size?: 'sm' | 'md'
   iconPath?: string
   title?: string
@@ -153,14 +153,19 @@ export function segmented<T extends string>(
 ): HTMLElement {
   const host = el('div', { class: 'segmented', attrs: { role: 'tablist', 'aria-label': ariaLabel } })
   for (const option of options) {
-    const btn = el('button', {
-      text: option.label,
-      attrs: {
-        type: 'button',
-        role: 'tab',
-        'aria-selected': option.value === current ? 'true' : 'false',
+    const check = el('span', { class: 'seg-check' }, icon(ICONS.check, 14))
+    const btn = el(
+      'button',
+      {
+        attrs: {
+          type: 'button',
+          role: 'tab',
+          'aria-selected': option.value === current ? 'true' : 'false',
+        },
       },
-    })
+      check,
+      el('span', { text: option.label }),
+    )
     btn.addEventListener('click', () => {
       for (const tab of host.querySelectorAll('button[role="tab"]')) {
         tab.setAttribute('aria-selected', tab === btn ? 'true' : 'false')
@@ -250,7 +255,7 @@ export function openDialog(options: DialogOptions): { close: () => void; dialog:
     for (const action of actions) {
       const btn = asyncButton({
         label: action.label,
-        variant: action.variant ?? 'outline',
+        variant: action.variant ?? 'quiet',
         onClick: async () => {
           const accepted = await action.onClick()
           if (accepted !== false && action.closeOnClick !== false) close()
