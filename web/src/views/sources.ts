@@ -26,7 +26,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
   const openEditor = (source: SourceRow | null) => {
     let kind: 'remote' | 'manual' = source?.kind ?? 'remote'
     let enabled = source ? source.enabled === 1 : true
-    const nameInput = textInput(source?.name ?? '', '例如：机场 A / 自建节点')
+    const nameInput = textInput(source?.name ?? '', '源名称')
     const urlInput = textInput(
       '',
       source?.has_url ? '留空表示不修改现有地址' : 'https://example.com/api/v1/client/subscribe?token=...',
@@ -38,7 +38,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
     }) as HTMLInputElement
     intervalInput.value = String(source?.fetch_interval_minutes ?? 720)
     const uaInput = textInput(source?.user_agent ?? '', '可选，自定义 User-Agent')
-    const manualContentInput = textareaInput('', '粘贴分享链接、Base64 订阅或 Clash YAML（也可创建后再导入）…')
+    const manualContentInput = textareaInput('', '粘贴节点链接、Base64 或 Clash YAML（可选）')
     const errorHost = el('div')
 
     const urlField = field({ label: '订阅地址' }, urlInput)
@@ -82,7 +82,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
       urlField,
       remoteMetaGrid,
       manualContentField,
-      switchField('启用该源', enabled, (value) => {
+      switchField('启用', enabled, (value) => {
         enabled = value
       }),
       errorHost,
@@ -177,7 +177,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
             },
           })
         : button({
-            label: '导入节点',
+            label: '导入',
             variant: 'tonal',
             iconPath: ICONS.upload,
             size: 'sm',
@@ -203,7 +203,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
           click: async () => {
             const confirmed = await confirmDialog({
               title: `删除源「${source.name}」？`,
-              description: '关联节点与订阅绑定会一并清理，不可恢复。',
+              description: '将同时删除关联节点与绑定，不可撤销。',
               confirmLabel: '删除',
               danger: true,
             })
@@ -264,8 +264,8 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
       ? el(
           'div',
           { class: 'empty' },
-          el('strong', { text: '还没有源' }),
-          el('span', { text: '点击右上角「添加源」导入远端订阅或手工节点。' }),
+          el('strong', { text: '暂无源' }),
+          el('span', { text: '点击「添加源」开始' }),
         )
       : el('div', { class: 'list' }, ...rows)
 
@@ -279,7 +279,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
   return el(
     'div',
     { class: 'stack' },
-    card('源管理', list, '远端自动同步，手工支持增量导入', {
+    card('源管理', list, undefined, {
       action: addButton,
     }),
   )

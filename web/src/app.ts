@@ -56,6 +56,7 @@ export function bootApp(root: HTMLElement): void {
   const nodesView: NodesViewState = {
     nodes,
     search: '',
+    protocol: '',
     status: '',
     sourceId: 'all',
     selected: new Set(),
@@ -73,7 +74,7 @@ export function bootApp(root: HTMLElement): void {
     state = null
     nodes = nodesView.nodes = []
     nodesView.selected.clear()
-    nodesView.search = nodesView.status = ''
+    nodesView.search = nodesView.protocol = nodesView.status = ''
     nodesView.sourceId = nodeGroupsView.profileId = 'all'
     nodeGroupsView.expandedGroups.clear()
     nodeGroupsView.mode = 'bind'
@@ -116,6 +117,9 @@ export function bootApp(root: HTMLElement): void {
     const current = new Set(nodes.map((n) => n.node_key))
     for (const key of nodesView.selected) if (!current.has(key)) nodesView.selected.delete(key)
     if (!state.sources.some((source) => source.id === nodesView.sourceId)) nodesView.sourceId = 'all'
+    if (nodesView.protocol && !nodes.some((n) => n.protocol === nodesView.protocol)) nodesView.protocol = ''
+    if (nodesView.protocol && !nodes.some((n) => n.protocol === nodesView.protocol)) nodesView.protocol = ''
+    if (nodesView.protocol && !nodes.some((n) => n.protocol === nodesView.protocol)) nodesView.protocol = ''
     if (nodesView.visible > nodes.length + 100) nodesView.visible = 100
   }
 

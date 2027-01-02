@@ -32,7 +32,7 @@ export function renderSubscriptions(
     const errorHost = el('div')
 
     openDialog({
-      title: profile ? '编辑订阅' : '创建订阅',
+      title: profile ? '编辑订阅' : '新建订阅',
       content: el(
         'div',
         { class: 'stack-sm' },
@@ -144,7 +144,7 @@ export function renderSubscriptions(
             click: async () => {
               const confirmed = await confirmDialog({
                 title: `重置「${profile.name}」的订阅密钥？`,
-                description: '旧链接将立即失效，已导入设备需重新更新。',
+                description: '旧链接将立即失效。',
                 confirmLabel: '重置',
                 danger: true,
               })
@@ -171,7 +171,7 @@ export function renderSubscriptions(
             click: async () => {
               const confirmed = await confirmDialog({
                 title: `删除订阅「${profile.name}」？`,
-                description: '关联的节点分组与绑定会一并删除。',
+                description: '关联分组与绑定将一并删除。',
                 confirmLabel: '删除',
                 danger: true,
               })
@@ -213,13 +213,13 @@ export function renderSubscriptions(
       ? el(
           'div',
           { class: 'empty' },
-          el('strong', { text: '还没有订阅链接' }),
-          el('span', { text: '点击右上角创建，链接按客户端 UA 自动适配格式。' }),
+          el('strong', { text: '暂无订阅' }),
+          el('span', { text: '点击「新建订阅」创建' }),
         )
       : el('div', { class: 'list' }, ...rows)
 
   const addButton = button({
-    label: '创建订阅',
+    label: '新建订阅',
     variant: 'primary',
     iconPath: ICONS.plus,
     onClick: () => openEditor(null),
@@ -228,7 +228,7 @@ export function renderSubscriptions(
   return el(
     'div',
     { class: 'stack' },
-    card('订阅链接', list, '通用直链，按客户端 UA 自动适配格式', {
+    card('订阅链接', list, undefined, {
       action: addButton,
     }),
   )

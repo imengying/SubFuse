@@ -122,7 +122,7 @@ export function renderNodeGroups(
       (typeof view.profileId === 'number' ? view.profileId : state.profiles[0]?.id ?? 0)
     let selectedProfileId = defaultProfileId
 
-    const nameInput = textInput(group?.name ?? '', '例如：香港高速 / 自动选择 / 流媒体')
+    const nameInput = textInput(group?.name ?? '', '分组名称')
     const profileSelect = el(
       'select',
       { class: 'select', attrs: { 'aria-label': '所属订阅' } },
@@ -136,7 +136,7 @@ export function renderNodeGroups(
     const errorHost = el('div')
 
     openDialog({
-      title: group ? '编辑节点分组' : '新建节点分组',
+      title: group ? '编辑分组' : '新建分组',
       content: el(
         'div',
         { class: 'stack-sm' },
@@ -183,13 +183,6 @@ export function renderNodeGroups(
     })
   }
 
-  const openCanvasForGroup = (groupId: number): void => {
-    view.mode = 'sort'
-    view.sortGroupId = groupId
-    syncModeSegmented()
-    renderActiveMode()
-  }
-
   // -------------------------------------------------------------------------
   // 模式一：节点绑定（无「已绑定节点」胶囊区；已勾选节点自动置顶）
   // -------------------------------------------------------------------------
@@ -224,7 +217,6 @@ export function renderNodeGroups(
     let invertBtn: HTMLButtonElement | null = null
     let clearBtn: HTMLButtonElement | null = null
     let undoBtn: HTMLButtonElement | null = null
-    let sortBtn: HTMLButtonElement | null = null
     let pickerHost: HTMLElement | null = null
     const pickerFields = new Map<string, { cb: HTMLInputElement; input: HTMLInputElement }>()
     let moreHost: HTMLElement | null = null
@@ -241,9 +233,9 @@ export function renderNodeGroups(
     const detailSummaryText = (): string => {
       const total = bindings.size
       const usable = activeBoundCount()
-      if (saving) return '正在保存…'
-      if (total === 0) return '暂无绑定节点'
-      return usable === total ? `已绑定 ${total} 个` : `已绑定 ${total} 个，${usable} 个参与输出`
+      if (saving) return '保存中…'
+      if (total === 0) return '已选 0'
+      return usable === total ? `已选 ${total}` : `已选 ${total}（可用 ${usable}）`
     }
 
     const flush = async (): Promise<void> => {
@@ -328,11 +320,6 @@ export function renderNodeGroups(
       if (bulkMetaEl) bulkMetaEl.textContent = detailSummaryText()
       if (bindings.size && !saving) cleared = null
       if (clearBtn) clearBtn.disabled = saving || bindings.size === 0
-      if (sortBtn) {
-        sortBtn.disabled = bindings.size === 0
-        const labelSpan = sortBtn.querySelector('span')
-        if (labelSpan) labelSpan.textContent = bindings.size > 0 ? `排序画布 (${bindings.size})` : '排序画布'
-      }
       if (undoBtn) undoBtn.style.display = cleared && !bindings.size && !saving ? '' : 'none'
 
       if (saveError) errorSlot.replaceChildren(note(saveError, 'danger', { alert: true }))
@@ -357,7 +344,7 @@ export function renderNodeGroups(
           el('div', {
             class: 'muted text-xs',
             style: 'padding: 16px; text-align: center;',
-            text: activePool.length === 0 ? '节点池里还没有可用节点，先在「源管理」或「节点池」添加。' : '没有符合条件的节点。',
+            text: activePool.length === 0 ? '暂无可用节点' : '无匹配节点',
           }),
         )
       }
@@ -384,7 +371,7 @@ export function renderNodeGroups(
           class: 'pn-override',
           attrs: {
             type: 'text',
-            placeholder: bound ? '组内覆盖名' : '勾选后可改名',
+            placeholder: bound ? '别名' : '勾选后设别名',
             disabled: !bound || saving,
             'aria-label': `${displayName} 的组内覆盖名`,
           },
@@ -408,7 +395,7 @@ export function renderNodeGroups(
                 class: 'icon-act pn-toggle-btn',
                 attrs: {
                   type: 'button',
-                  title: bound.enabled ? '暂停在当前分组输出' : '恢复在当前分组输出',
+                  title: bound.enabled ? '停用' : '启用',
                   'aria-label': `${bound.enabled ? '停用' : '启用'} ${displayName}`,
                   disabled: saving,
                 },
@@ -452,16 +439,14 @@ export function renderNodeGroups(
       pickerHost.replaceChildren(...pickerNodes)
       if (prevScroll > 0) pickerHost.scrollTop = prevScroll
 
-      if (rows.length > visible) {
-        moreHost.replaceChildren(
-          el(
-            'div',
-            { class: 'row-wrap' },
-            el('span', { class: 'muted text-2xs', text: `已显示 ${visible} / ${rows.length}` }),
-            el('span', { class: 'spacer' }),
-            el('button', {
+      const footerChildren: (Node | null)[] = [
+        bulkMetaEl,
+        rows.length > visible ? el('span', { class: 'muted-45 text-2xs', text: `· 显示 ${visible} / ${rows.length}` }) : null,
+        el('span', { class: 'spacer' }),
+        rows.length > visible
+          ? el('button', {
               class: 'btn btn-sm',
-              text: '显示更多',
+              text: '加载更多',
               attrs: { type: 'button' },
               on: {
                 click: () => {
@@ -469,12 +454,10 @@ export function renderNodeGroups(
                   updateBodyParts(true)
                 },
               },
-            }),
-          ),
-        )
-      } else {
-        moreHost.replaceChildren()
-      }
+            })
+          : null,
+      ]
+      moreHost.replaceChildren(el('div', { class: 'row-wrap' }, ...footerChildren))
     }
 
     const mountOrUnmountBody = (): void => {
@@ -485,7 +468,6 @@ export function renderNodeGroups(
         invertBtn = null
         clearBtn = null
         undoBtn = null
-        sortBtn = null
         pickerHost = null
         pickerFields.clear()
         moreHost = null
@@ -506,16 +488,16 @@ export function renderNodeGroups(
           }
           saveBindings(true)
         }
-        bindAllBtn = button({ label: '绑定全部可用节点', variant: 'tonal', size: 'sm', onClick: () => changeSelection(false) })
-        invertBtn = button({ label: '反选结果', size: 'sm', onClick: () => changeSelection(true) })
+        bindAllBtn = button({ label: '全选', variant: 'tonal', size: 'sm', onClick: () => changeSelection(false) })
+        invertBtn = button({ label: '反选', size: 'sm', onClick: () => changeSelection(true) })
         clearBtn = button({
-          label: '清空分组',
+          label: '清空',
           size: 'sm',
           onClick: async () => {
             const ok = await confirmDialog({
               title: `清空「${group.name}」？`,
-              description: `将移除全部 ${bindings.size} 处绑定及组内覆盖名，节点池保留。`,
-              confirmLabel: '确认清空',
+              description: `移除全部 ${bindings.size} 个绑定，不影响节点池。`,
+              confirmLabel: '清空',
               danger: true,
             })
             if (!ok) return
@@ -525,7 +507,7 @@ export function renderNodeGroups(
           },
         })
         undoBtn = button({
-          label: '撤销清空',
+          label: '撤销',
           size: 'sm',
           onClick: () => {
             if (!cleared || saving) return
@@ -533,25 +515,7 @@ export function renderNodeGroups(
             saveBindings(true)
           },
         })
-        sortBtn = button({
-          label: '排序画布',
-          variant: 'tonal',
-          iconPath: ICONS.gridSort,
-          size: 'sm',
-          onClick: () => openCanvasForGroup(group.id),
-        })
 
-        const bulk = el(
-          'div',
-          { class: 'row-wrap' },
-          bindAllBtn,
-          invertBtn,
-          clearBtn,
-          undoBtn,
-          sortBtn,
-          el('span', { class: 'spacer' }),
-          bulkMetaEl,
-        )
         const sources = el(
           'select',
           { class: 'select', attrs: { 'aria-label': '按来源筛选节点' } },
@@ -564,13 +528,21 @@ export function renderNodeGroups(
           visible = PICKER_PAGE
           updateBodyParts(true)
         })
-        const searchInput = textInput(search, '搜索节点名 / 服务器 / 协议')
+        const searchInput = textInput(search, '搜索节点')
         searchInput.addEventListener('input', () => {
           search = searchInput.value.trim()
           visible = PICKER_PAGE
           updateBodyParts(true)
         })
         const searchBox = el('div', { class: 'toolbar-search' }, searchInput)
+
+        const pickerToolbar = el(
+          'div',
+          { class: 'toolbar' },
+          searchBox,
+          sources,
+          el('div', { class: 'toolbar-actions' }, bindAllBtn, invertBtn, clearBtn, undoBtn),
+        )
 
         pickerHost = el('div', { class: 'member-picker' })
         moreHost = el('div')
@@ -579,8 +551,7 @@ export function renderNodeGroups(
         mountedBody = el(
           'div',
           { class: 'profile-nodes-body', attrs: { id: bodyId } },
-          el('div', { class: 'toolbar' }, searchBox, sources),
-          bulk,
+          pickerToolbar,
           pickerHost,
           moreHost,
           errorSlot,
@@ -647,20 +618,6 @@ export function renderNodeGroups(
       const actions = el(
         'div',
         { class: 'group-head-actions' },
-        el(
-          'button',
-          {
-            class: 'icon-act',
-            attrs: {
-              type: 'button',
-              title: '节点排序画布',
-              'aria-label': `排序 ${group.name} 内的节点`,
-              disabled: bindings.size === 0,
-            },
-            on: { click: () => openCanvasForGroup(group.id) },
-          },
-          icon(ICONS.gridSort, 18),
-        ),
         siblings.length > 1
           ? el(
               'button',
@@ -711,7 +668,7 @@ export function renderNodeGroups(
               click: async () => {
                 const confirmed = await confirmDialog({
                   title: `删除分组「${group.name}」？`,
-                  description: '会解除该分组内的节点与订阅绑定，节点池中的节点本身不受影响。',
+                  description: '仅解除分组绑定，不影响节点池。',
                   confirmLabel: '删除',
                   danger: true,
                 })
@@ -760,11 +717,11 @@ export function renderNodeGroups(
         el(
           'div',
           { class: 'empty' },
-          el('strong', { text: '还没有订阅链接' }),
-          el('span', { text: '先创建订阅，再新建节点分组将节点绑定到对应订阅。' }),
+          el('strong', { text: '暂无订阅' }),
+          el('span', { text: '请先创建订阅' }),
           el('button', {
             class: 'btn btn-primary btn-sm',
-            text: '前往订阅链接',
+            text: '去创建',
             attrs: { type: 'button' },
             on: { click: () => navigate('subscriptions') },
           }),
@@ -781,8 +738,8 @@ export function renderNodeGroups(
         el(
           'div',
           { class: 'empty' },
-          el('strong', { text: '还没有节点分组' }),
-          el('span', { text: '点击右上角「新建分组」，选择所属订阅后即可添加并排序节点。' }),
+          el('strong', { text: '暂无分组' }),
+          el('span', { text: '点击「新建分组」开始' }),
         ),
       )
       return
@@ -837,8 +794,8 @@ export function renderNodeGroups(
         el(
           'div',
           { class: 'empty' },
-          el('strong', { text: '还没有节点分组' }),
-          el('span', { text: '请先新建分组并勾选节点，再进入画布排序。' }),
+          el('strong', { text: '暂无分组' }),
+          el('span', { text: '先新建分组并绑定节点' }),
         ),
       )
       return
@@ -918,8 +875,8 @@ export function renderNodeGroups(
         statusEl.textContent = `共 ${total} 个节点${lockNote}`
       }
       modeHintEl.textContent = autoFill
-        ? '自动补位：拖动时沿途卡片依次让位；轻点卡片锁定位置'
-        : '互换模式：拖到目标卡片直接互换；轻点卡片锁定位置'
+        ? '拖动让位 · 轻点锁定'
+        : '拖动互换 · 轻点锁定'
     }
 
     const syncOverHighlight = (nextOver: string | null): void => {
@@ -976,11 +933,11 @@ export function renderNodeGroups(
           el(
             'div',
             { class: 'empty' },
-            el('strong', { text: '该分组还没有绑定节点' }),
-            el('span', { text: '切回「节点绑定」勾选节点后，即可在画布中自由拖拽排序。' }),
+            el('strong', { text: '分组暂无节点' }),
+            el('span', { text: '先在「节点绑定」勾选节点' }),
             el('button', {
               class: 'btn btn-tonal btn-sm',
-              text: '前往绑定节点',
+              text: '去绑定',
               attrs: { type: 'button' },
               on: {
                 click: () => {
@@ -1140,14 +1097,14 @@ export function renderNodeGroups(
     )
     colSegmented.classList.add('canvas-cols-seg')
 
-    const searchInput = textInput('', '搜索画布中的节点名或协议')
+    const searchInput = textInput('', '搜索节点')
     searchInput.addEventListener('input', () => {
       query = searchInput.value
       renderGrid()
     })
 
     const regionSortBtn = button({
-      label: '按地区排序',
+      label: '按地区',
       variant: 'tonal',
       iconPath: ICONS.globe,
       size: 'sm',
@@ -1160,13 +1117,13 @@ export function renderNodeGroups(
     })
 
     const resetBtn = button({
-      label: '重置顺序',
+      label: '重置',
       iconPath: ICONS.reset,
       size: 'sm',
       onClick: async () => {
         const confirmed = await confirmDialog({
-          title: `重置「${selectedGroup.name}」的节点顺序？`,
-          description: '未锁定的节点将恢复为节点池默认顺序。',
+          title: `重置「${selectedGroup.name}」顺序？`,
+          description: '未锁定节点恢复默认顺序。',
           confirmLabel: '重置',
         })
         if (!confirmed) return
@@ -1284,7 +1241,7 @@ export function renderNodeGroups(
   return el(
     'div',
     { class: 'stack' },
-    card('节点分组', el('div', { class: 'stack' }, hasProfiles ? toolbar : null, contentHost), '按订阅分组绑定节点，或在画布中拖拽排序', {
+    card('节点分组', el('div', { class: 'stack' }, hasProfiles ? toolbar : null, contentHost), undefined, {
       action: addButton,
     }),
   )

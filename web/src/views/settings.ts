@@ -17,7 +17,7 @@ interface SettingsResponse {
 export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTMLElement {
   const host = el('div', { class: 'stack' })
   const body = el('div', { class: 'stack' }, el('div', { class: 'muted text-xs', text: '加载中…' }))
-  host.append(card('系统设置', body, '站点名称与登录人机验证'))
+  host.append(card('系统设置', body))
 
   const render = (settings: SettingsResponse): void => {
     const { turnstile } = settings
@@ -38,7 +38,7 @@ export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTM
       statusHost.replaceChildren()
       if (state === 'required') {
         statusHost.hidden = false
-        statusHost.append(note('人机验证已生效。', 'success'))
+        statusHost.append(note('人机验证已启用', 'success'))
       } else if (state === 'broken') {
         statusHost.hidden = false
         statusHost.append(note(warning ?? 'Turnstile 密钥不完整，登录将被拒绝。', 'danger', { alert: true }))
@@ -57,7 +57,7 @@ export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTM
 
     const saveButton = el('button', {
       class: 'btn btn-primary',
-      text: '保存设置',
+      text: '保存',
       attrs: { type: 'button' },
     }) as HTMLButtonElement
 
@@ -104,7 +104,7 @@ export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTM
     clearSecret.addEventListener('click', async () => {
       if (!await confirmDialog({
         title: '确认清除私钥？',
-        description: '清除后会同时关闭登录人机验证。重新启用需要再次填写私钥。',
+        description: '将同时关闭人机验证。',
         danger: true, confirmLabel: '关闭并清除',
       })) return
       clearSecret.disabled = saveButton.disabled = true

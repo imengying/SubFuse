@@ -22,7 +22,7 @@ export function openShareDialog(profile: ProfileBundle): void {
     'div',
     { class: 'qr-actions' },
     button({
-      label: '保存图片',
+      label: '保存',
       iconPath: ICONS.download,
       onClick: () => {
         const url = qrDataUrl(link)
@@ -46,7 +46,7 @@ export function openShareDialog(profile: ProfileBundle): void {
       },
     }),
     button({
-      label: '复制链接',
+      label: '复制',
       variant: 'primary',
       iconPath: ICONS.copy,
       onClick: async () => {
@@ -61,7 +61,7 @@ export function openShareDialog(profile: ProfileBundle): void {
     { class: 'qr-modal-body' },
     el('div', { class: 'qr-stage' }, el('div', { class: 'qr-frame' }, qrHost)),
     el('div', { class: 'qr-link-box mono break-all', text: link }),
-    el('p', { class: 'qr-hint', text: '通用订阅链接，按客户端自动适配 · 请勿外传' }),
+    el('p', { class: 'qr-hint', text: '按客户端自动适配 · 请勿外传' }),
     actionRow,
   )
 

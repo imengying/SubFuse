@@ -15,10 +15,10 @@ const NODE_PAGE_SIZE = 100
 export interface NodesViewState {
   nodes: NodeItem[]
   search: string
+  protocol: string
   status: string
   sourceId: number | 'all'
   selected: Set<string>
-  /** 当前已展开的行数（「显示更多」每次 +NODE_PAGE_SIZE） */
   visible: number
 }
 
@@ -32,16 +32,31 @@ export function renderNodes(
   const sourceById = new Map(state.sources.map((s) => [s.id, s]))
   const sourceName = (id: number) => sourceById.get(id)?.name ?? `源 #${id}`
 
-  const searchInput = textInput(view.search, '搜索节点名')
+  const searchInput = textInput(view.search, '搜索节点')
   searchInput.addEventListener('input', () => {
     view.search = searchInput.value.trim()
     view.visible = NODE_PAGE_SIZE
     rerenderList()
   })
 
+  const protocols = [...new Set(view.nodes.map((n) => n.protocol).filter(Boolean))].sort((a, b) => a.localeCompare(b))
+  const protocolSelect = el(
+    'select',
+    { class: 'select', attrs: { 'aria-label': '按协议筛选' } },
+    el('option', { text: '全部协议', attrs: { value: '' } }),
+    ...protocols.map((p) => el('option', { text: p.toUpperCase(), attrs: { value: p } })),
+  ) as HTMLSelectElement
+  protocolSelect.value = protocols.includes(view.protocol) ? view.protocol : ''
+  if (protocolSelect.value !== view.protocol) view.protocol = ''
+  protocolSelect.addEventListener('change', () => {
+    view.protocol = protocolSelect.value
+    view.visible = NODE_PAGE_SIZE
+    rerenderList()
+  })
+
   const statusSelect = el(
     'select',
-    { class: 'select' },
+    { class: 'select', attrs: { 'aria-label': '按状态筛选' } },
     ...[
       { value: '', label: '全部状态' },
       { value: 'active', label: '活跃' },
@@ -58,8 +73,8 @@ export function renderNodes(
 
   const sourceSelect = el(
     'select',
-    { class: 'select' },
-    el('option', { text: '全部源', attrs: { value: 'all' } }),
+    { class: 'select', attrs: { 'aria-label': '按来源筛选' } },
+    el('option', { text: '全部来源', attrs: { value: 'all' } }),
     ...state.sources.map((s) => el('option', { text: s.name, attrs: { value: String(s.id) } })),
   ) as HTMLSelectElement
   sourceSelect.value = String(view.sourceId)
@@ -73,11 +88,12 @@ export function renderNodes(
 
   const filtered = () =>
     view.nodes.filter((node) => {
+      if (view.protocol && node.protocol !== view.protocol) return false
       if (view.status && node.status !== view.status) return false
       if (view.sourceId !== 'all' && node.source_id !== view.sourceId) return false
       if (view.search) {
         const needle = view.search.toLowerCase()
-        const haystack = `${node.name} ${node.display_name ?? ''} ${node.server}`.toLowerCase()
+        const haystack = `${node.name} ${node.display_name ?? ''} ${node.server} ${node.protocol}`.toLowerCase()
         if (!haystack.includes(needle)) return false
       }
       return true
@@ -140,13 +156,13 @@ export function renderNodes(
     )
 
     openDialog({
-      title: action === 'delete' ? '确认级联清理' : '确认停用节点',
-      description: action === 'delete' ? '请核对下列节点，删除操作无法撤销。' : undefined,
+      title: action === 'delete' ? '确认删除节点' : '确认停用节点',
+      description: action === 'delete' ? '删除操作不可撤销。' : undefined,
       content: body,
       actions: [
         { label: '取消', onClick: () => undefined },
         {
-          label: action === 'delete' ? '删除并清理' : '确认停用',
+          label: action === 'delete' ? '删除' : '停用',
           variant: 'danger',
           onClick: async () => {
             try {
@@ -166,7 +182,7 @@ export function renderNodes(
 
   const selectionSummary = el('span', { class: 'text-xs muted', attrs: { role: 'status' } })
   const clearChoice = button({
-    label: '清空选择', variant: 'quiet', size: 'sm',
+    label: '清空', variant: 'quiet', size: 'sm',
     onClick: () => {
       view.selected.clear()
       rerenderList()
@@ -191,10 +207,8 @@ export function renderNodes(
         el(
           'div',
           { class: 'empty' },
-          el('strong', { text: view.nodes.length === 0 ? '节点池为空' : '没有符合条件的节点' }),
-          el('span', {
-            text: view.nodes.length === 0 ? '在「源管理」添加远端源并刷新，或用上面的「导入节点」粘贴节点内容。' : '换一个筛选条件或关键词试试。',
-          }),
+          el('strong', { text: view.nodes.length === 0 ? '暂无节点' : '无匹配节点' }),
+          view.nodes.length === 0 ? el('span', { text: '添加源或点击「导入」添加节点' }) : null,
         ),
       )
       return
@@ -276,12 +290,12 @@ export function renderNodes(
           { class: 'row-wrap' },
           el('span', {
             class: 'muted text-2xs',
-            text: `已显示 ${shown.length} / ${rows.length} 个节点`,
+            text: `${shown.length} / ${rows.length}`,
           }),
           el('span', { class: 'spacer' }),
           el('button', {
             class: 'btn btn-sm',
-            text: `显示更多（再 ${Math.min(NODE_PAGE_SIZE, rows.length - shown.length)} 个）`,
+            text: '加载更多',
             attrs: { type: 'button' },
             on: {
               click: () => {
@@ -300,7 +314,7 @@ export function renderNodes(
   if (create) openImport()
 
   const importButton = button({
-    label: '导入节点',
+    label: '导入',
     variant: 'primary',
     iconPath: ICONS.upload,
     onClick: openImport,
@@ -310,6 +324,7 @@ export function renderNodes(
     'div',
     { class: 'toolbar' },
     el('div', { class: 'toolbar-search' }, searchInput),
+    protocolSelect,
     statusSelect,
     sourceSelect,
     el(
@@ -317,13 +332,13 @@ export function renderNodes(
       { class: 'toolbar-actions' },
       el('button', {
         class: 'btn',
-        text: '停用所选',
+        text: '停用',
         attrs: { type: 'button' },
         on: { click: () => runCleanup('disable', [...view.selected]) },
       }),
       el('button', {
         class: 'btn btn-danger',
-        text: '删除所选',
+        text: '删除',
         attrs: { type: 'button' },
         on: { click: () => runCleanup('delete', [...view.selected]) },
       }),
@@ -334,7 +349,7 @@ export function renderNodes(
   return el(
     'div',
     { class: 'stack' },
-    card('节点池', el('div', { class: 'stack' }, toolbar, selectionBar, listHost), '筛选、编辑与批量清理', {
+    card('节点池', el('div', { class: 'stack' }, toolbar, selectionBar, listHost), undefined, {
       action: importButton,
     }),
   )

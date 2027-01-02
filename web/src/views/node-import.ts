@@ -25,8 +25,8 @@ export function openNodeImport(
   const policy = el(
     'select',
     { class: 'select' },
-    el('option', { text: '保留原节点，新增不同地址', attrs: { value: 'keep' } }),
-    el('option', { text: '替换原节点并迁移绑定', attrs: { value: 'replace' } }),
+    el('option', { text: '保留原节点', attrs: { value: 'keep' } }),
+    el('option', { text: '替换同名节点', attrs: { value: 'replace' } }),
   ) as HTMLSelectElement
   const policyField = field({ label: '同名节点处理' }, policy)
   const warning = el('div')
@@ -43,7 +43,7 @@ export function openNodeImport(
   syncDestination()
   destination.addEventListener('change', syncDestination)
 
-  const content = textareaInput('', '粘贴分享链接、Base64 或 Clash YAML…')
+  const content = textareaInput('', '粘贴节点链接、Base64 或 Clash YAML')
   const errorHost = el('div')
   openDialog({
     title: fixedSource ? `导入节点到「${fixedSource.name}」` : '导入节点',

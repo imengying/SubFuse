@@ -43,7 +43,7 @@ export function renderDashboard(
   }
 
   const refreshAll = asyncButton({
-    label: canRefresh ? '立即刷新' : !state.sources.length ? '添加源' : enabledSources.length ? '导入节点' : '管理源',
+    label: canRefresh ? '刷新' : !state.sources.length ? '添加源' : enabledSources.length ? '导入' : '源管理',
     variant: 'primary',
     iconPath: canRefresh ? ICONS.refresh : ICONS.plus,
     pendingLabel: '刷新中…',
@@ -87,10 +87,10 @@ export function renderDashboard(
   const heroTitle =
     activeNodes.length > 0
       ? `${new Set(activeNodes.map((n) => n.source_id)).size} 个源正在提供节点`
-      : enabledSources.length ? '还没有可用节点'
+      : enabledSources.length ? '暂无可用节点'
       : state.sources.length > 0
-        ? '所有源均已停用'
-        : '先添加一个源开始聚合'
+        ? '源均已停用'
+        : '尚未添加源'
 
   const heroMeta = el(
     'p',
@@ -107,7 +107,7 @@ export function renderDashboard(
       attrs: { type: 'button' },
       on: { click: () => navigate(state.sources.length ? 'subscriptions' : 'nodes', !state.sources.length || !state.profiles.length) },
     },
-    el('span', { text: !state.sources.length ? '导入节点' : !state.profiles.length ? '创建订阅' : '订阅链接' }),
+    el('span', { text: !state.sources.length ? '导入' : !state.profiles.length ? '新建订阅' : '订阅链接' }),
     icon(ICONS.arrowRight, 17),
   )
 
@@ -179,15 +179,15 @@ export function renderDashboard(
       value: activeNodes.length,
       hint: staleNodes.length > 0 || disabledNodes.length > 0
         ? `失效 ${staleNodes.length} · 停用 ${disabledNodes.length}`
-        : '来自启用源的活跃节点',
+        : '活跃节点',
       iconPath: ICONS.nodes,
       accentClass: 'accent-success',
       targetPage: 'nodes',
     }),
     statCard({
-      label: '刷新失败源',
+      label: '异常源',
       value: failedSources.length,
-      hint: failedSources.length > 0 ? '点击前往源管理查看错误' : latestRefreshAt ? '上次刷新全部成功' : '尚未刷新',
+      hint: failedSources.length > 0 ? '前往处理' : latestRefreshAt ? '全部正常' : '未刷新',
       iconPath: ICONS.gauge,
       accentClass: failedSources.length > 0 ? 'accent-danger' : 'accent-muted',
       targetPage: 'sources',
@@ -199,7 +199,7 @@ export function renderDashboard(
   const sortedProtocols = [...protocolCounts.entries()].sort((a, b) => b[1] - a[1])
   const protocolBody =
     sortedProtocols.length === 0
-      ? emptyState('还没有节点数据', '在「源管理」添加源或手工导入节点后即可查看协议分布。')
+      ? emptyState('暂无节点', '添加源或导入节点后显示')
       : el(
           'div',
           { class: 'proto-list' },
@@ -232,7 +232,7 @@ export function renderDashboard(
   // 右卡：源健康（SubBoost 风格圆点状态 + 节点计数胶囊）
   const healthBody =
     state.sources.length === 0
-      ? emptyState('还没有源', '点击「管理源」添加远端或手工源。')
+      ? emptyState('暂无源', '前往「源管理」添加')
       : el(
           'div',
           { class: 'health-list' },
@@ -296,11 +296,11 @@ export function renderDashboard(
     el(
       'div',
       { class: 'dashboard-split' },
-      card('协议分布', protocolBody, '活跃节点协议占比', {
+      card('协议分布', protocolBody, undefined, {
         iconPath: ICONS.waypoints,
         action: badge(`${sortedProtocols.length} 种`, 'default'),
       }),
-      card('源健康', healthBody, '节点数与刷新状态', {
+      card('源健康', healthBody, undefined, {
         iconPath: ICONS.layers,
         action: manageSourcesBtn,
       }),

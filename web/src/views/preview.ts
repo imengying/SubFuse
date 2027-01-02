@@ -64,7 +64,7 @@ export function renderPreview(
       { class: 'row-wrap' },
       el('button', {
         class: 'btn btn-tonal btn-sm',
-        text: '复制内容',
+        text: '复制',
         attrs: { type: 'button' },
         on: {
           click: async () => {
@@ -75,7 +75,7 @@ export function renderPreview(
       }),
       el('button', {
         class: 'btn btn-sm',
-        text: '下载到文件',
+        text: '下载',
         attrs: { type: 'button' },
         on: {
           click: () => {
@@ -113,14 +113,14 @@ export function renderPreview(
       const empty = el(
         'div',
         { class: 'empty' },
-        el('strong', { text: '还没有订阅链接' }),
-        el('span', { text: '先到「订阅链接」创建订阅，再回来预览配置。' }),
+        el('strong', { text: '暂无订阅' }),
+        el('span', { text: '请先创建订阅' }),
       )
       if (navigate) {
         empty.append(
           el('button', {
             class: 'btn btn-primary btn-sm',
-            text: '前往订阅链接',
+            text: '去创建',
             attrs: { type: 'button' },
             on: { click: () => navigate('subscriptions') },
           }),
@@ -147,7 +147,7 @@ export function renderPreview(
       const notices: HTMLElement[] = []
       if (!view.result.stats.nodes) {
         for (const btn of bodyHost.querySelectorAll('button')) btn.disabled = true
-        notices.push(el('div', { class: 'note note-warning', text: '当前格式没有可用节点，直链不会下发空配置。请更换客户端或调整节点分组。' }))
+        notices.push(el('div', { class: 'note note-warning', text: '当前客户端无兼容节点' }))
       }
       if (view.result.filtered.length > 0) {
         notices.push(
@@ -181,7 +181,7 @@ export function renderPreview(
     }
 
     mountedResultRoot = null
-    bodyHost.replaceChildren(el('div', { class: 'muted text-sm', text: '点击「刷新预览」查看当前订阅配置。' }))
+    bodyHost.replaceChildren(el('div', { class: 'muted text-sm', text: '点击「刷新」加载配置' }))
   }
 
   const runPreview = async (): Promise<void> => {
@@ -242,7 +242,7 @@ export function renderPreview(
   )
 
   const refreshButton = button({
-    label: '刷新预览',
+    label: '刷新',
     variant: 'primary',
     iconPath: ICONS.refresh,
     disabled: !hasProfiles,
@@ -264,6 +264,6 @@ export function renderPreview(
   return el(
     'div',
     { class: 'stack' },
-    card('配置预览', el('div', { class: 'stack' }, toolbar, bodyHost), '实时预览各客户端完整配置'),
+    card('配置预览', el('div', { class: 'stack' }, toolbar, bodyHost)),
   )
 }

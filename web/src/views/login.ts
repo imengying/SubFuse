@@ -18,9 +18,9 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
   const siteKey = (opts.turnstileSiteKey ?? '').trim()
   const appName = opts.appName?.trim() || 'SubFuse'
 
-  const username = textInput('', '请输入用户名')
+  const username = textInput('', '用户名')
   username.autocomplete = 'username'
-  const password = textInput('', '请输入密码')
+  const password = textInput('', '密码')
   password.type = 'password'
   password.autocomplete = 'current-password'
 
@@ -45,7 +45,7 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
   }
 
   const submit = asyncButton({
-    label: '进入管理台',
+    label: '登录',
     variant: 'primary',
     pendingLabel: '登录中…',
     type: 'submit',
