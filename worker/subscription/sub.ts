@@ -137,7 +137,7 @@ async function serveProfile(
   const headers = buildSubscriptionHeaders({
     contentType: built.contentType,
     fileName: bundle.name,
-    fileNameSuffix: contentTypeSuffix(built.contentType),
+    fileNameSuffix: targetFileSuffix(target, built.contentType),
     updateIntervalSeconds: 12 * 3600,
     etag: built.etag,
   })
@@ -177,9 +177,10 @@ function resolveTarget(params: SubParams): string {
   return fromUa ?? DEFAULT_SUBSCRIPTION_TARGET
 }
 
-function contentTypeSuffix(contentType: string): string {
+function targetFileSuffix(target: string, contentType: string): string {
   if (contentType.includes('yaml')) return ''
   if (contentType.includes('json')) return '.json'
+  if (target === 'surge' || target === 'loon' || target === 'quanx') return '.conf'
   return '.txt'
 }
 

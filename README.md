@@ -25,7 +25,7 @@ bun run dev
 
 ## 使用说明
 
-1. 添加远端订阅源刷新，或在「节点池」直接手工导入节点。
+1. 添加远端订阅源刷新，或在「节点池」直接手工导入节点（支持 VLESS / VMess / Trojan / Shadowsocks / Hysteria2 / TUIC / AnyTLS / Tsubasa / WireGuard / SOCKS5 / HTTP）。
 2. 创建订阅后在「节点分组」中为订阅新建分组、勾选并排序节点（不同分组可独立设置覆盖名）。
 3. 在「配置预览」检查各客户端输出，随后直接复制或扫码分享通用订阅直链。
 4. 停用源或节点会暂停输出但保留分组绑定；定时任务每 12 小时检查到期的启用远端源。
@@ -63,7 +63,7 @@ D1 绑定 `DB`，静态资源绑定 `ASSETS`，限流绑定 `RATE_LIMITER` / `RA
 | 路径 | 说明 |
 | --- | --- |
 | `/api/*` | 管理 REST API（登录鉴权） |
-| `/<随机密钥>` | 通用订阅直链（按客户端 User-Agent 自动适配 Mihomo / sing-box 1.14+ / Surge / Loon / Base64，支持 `?target=`、`?format=b64`） |
+| `/<随机密钥>` | 通用订阅直链（按客户端 User-Agent 自动适配 Clash / Mihomo、sing-box 1.14+、小火箭 / v2rayN、Surge、Loon、Quantumult X，支持 `?target=` 显式指定） |
 | `/import/:token` | 浏览器展示导入落地页，客户端 302 跳转深链 |
 | 其余 | 前端静态资源 |
 

@@ -736,15 +736,17 @@ mod tests {
 
     #[test]
     fn tsubasa_renders_mihomo_yaml_and_roundtrips() {
-        let mut ts = crate::ir::TsubasaOpts::default();
-        ts.paths = Some(2);
-        ts.also = vec!["2001:db8::1".into(), "192.0.2.10:15301".into()];
-        ts.servers = vec!["backup.example.com:15300".into()];
-        ts.look = "quic".into();
-        ts.look_name = "www.cloudflare.com".into();
-        ts.hello = "browser".into();
-        ts.fec = Some(true);
-        ts.fec_target = "0.001".into();
+        let ts = crate::ir::TsubasaOpts {
+            paths: Some(2),
+            also: vec!["2001:db8::1".into(), "192.0.2.10:15301".into()],
+            servers: vec!["backup.example.com:15300".into()],
+            look: "quic".into(),
+            look_name: "www.cloudflare.com".into(),
+            hello: "browser".into(),
+            fec: Some(true),
+            fec_target: "0.001".into(),
+            ..Default::default()
+        };
         let req = PlanRequest {
             profile: ProfileSpec::default(),
             nodes: vec![NodeSource {

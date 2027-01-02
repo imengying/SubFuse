@@ -657,12 +657,6 @@ body {
   background-size: 400% 100%;
   animation: shimmer 1.6s linear infinite;
 }
-.skeleton-line {
-  height: 12px;
-}
-.skeleton-block {
-  height: 64px;
-}
 @keyframes shimmer {
   from {
     background-position: 100% 50%;
@@ -1144,9 +1138,6 @@ button[aria-current='page'] .nav-icon-filled {
   font-size: 12px;
   color: var(--fg-60);
   user-select: all;
-}
-.sub-url-short {
-  color: var(--md-primary);
 }
 
 /* 批量选中状态条（MD3 Tonal Strip） */
@@ -1870,16 +1861,6 @@ button[aria-current='page'] .nav-icon-filled {
 }
 .details-fold[open] summary {
   margin-bottom: 12px;
-}
-.checkbox-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  font-size: 13px;
-  color: var(--fg);
-  cursor: pointer;
-  user-select: none;
 }
 .node-edit-row-top,
 .node-edit-row-addr {

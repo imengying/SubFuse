@@ -128,6 +128,8 @@ describe('import targets', () => {
     expect(html).not.toContain('<script>alert(1)</script>')
     expect(html).toContain('mihomo://install-config?url=')
     expect(html).toContain('&amp;a=1')
+    expect(html).toContain('target%3Dquanx')
+    expect(html).toContain('target%3Dv2ray')
     expect(html).toContain('name="robots" content="noindex"')
   })
 })

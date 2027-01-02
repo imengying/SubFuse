@@ -54,9 +54,6 @@ impl Transport {
             &self.network
         }
     }
-    pub fn is_empty_fields(&self) -> bool {
-        self.network.is_empty() && self.ws_path.is_empty() && self.ws_host.is_empty()
-    }
 }
 
 /// TLS / REALITY / ECH。

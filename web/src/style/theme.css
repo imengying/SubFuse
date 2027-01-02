@@ -54,17 +54,14 @@
 
   /* Semantic Aliases */
   --page: var(--md-surface);
-  --page-alt: var(--md-surface);
   --foreground: var(--md-on-surface);
 
   --surface: var(--md-surface-container-low);
   --surface-subtle: var(--md-surface-container);
   --surface-raised: var(--md-surface-container-high);
   --surface-list: #151820;
-  --surface-popover: var(--md-surface-container-high);
   --card-border: var(--md-outline-variant);
   --card-border-hover: #444b59;
-  --surface-shadow: none;
   --popover-shadow: var(--md-elev-3);
 
   --header-bg: #161920;
@@ -72,7 +69,6 @@
 
   --ink: var(--md-on-surface);
   --fg: #e3e3e3;
-  --fg-80: #d5d7d6;
   --fg-70: #c4c7c5;
   --fg-60: #a8adb3;
   --fg-45: #8e949c;
@@ -83,7 +79,6 @@
   --scrollbar-track: var(--md-surface);
   --scrollbar-thumb: #333844;
   --scrollbar-thumb-hover: #484f5e;
-  --focus-ring: rgba(168, 199, 250, 0.55);
 
   --code-panel-bg: #0c0e13;
   --code-panel-border: var(--md-outline-variant);
@@ -127,9 +122,6 @@
   --field-bg: transparent;
   --field-border: var(--md-outline);
   --field-border-hover: var(--md-on-surface);
-  --selected-bg: var(--md-secondary-container);
-  --selected-border: var(--md-primary);
-  --selected-fg: var(--md-on-secondary-container);
 
   --seg-track-border: var(--md-outline);
   --seg-active-bg: var(--md-secondary-container);
@@ -141,8 +133,6 @@
   --switch-off-border: var(--md-outline);
   --switch-off-knob: var(--md-outline);
 
-  --color-primary: var(--md-primary);
-  --color-primary-500: var(--md-primary);
 
   /* Stat Icon Tonal Containers */
   --stat-primary-bg: var(--md-primary-container);
@@ -229,17 +219,14 @@
 
   /* Semantic Aliases */
   --page: var(--md-surface);
-  --page-alt: var(--md-surface);
   --foreground: var(--md-on-surface);
 
   --surface: var(--md-surface-container-lowest);
   --surface-subtle: var(--md-surface-container-low);
   --surface-raised: var(--md-surface-container-high);
   --surface-list: #ffffff;
-  --surface-popover: #ffffff;
   --card-border: var(--md-outline-variant);
   --card-border-hover: #c3cde0;
-  --surface-shadow: none;
   --popover-shadow: var(--md-elev-3);
 
   --header-bg: var(--md-surface);
@@ -247,7 +234,6 @@
 
   --ink: var(--md-on-surface);
   --fg: #1f1f1f;
-  --fg-80: #303236;
   --fg-70: #444746;
   --fg-60: #5f6368;
   --fg-45: #747775;
@@ -258,7 +244,6 @@
   --scrollbar-track: var(--md-surface);
   --scrollbar-thumb: #c4cbd6;
   --scrollbar-thumb-hover: #9aa5b6;
-  --focus-ring: rgba(11, 87, 208, 0.42);
 
   --code-panel-bg: #14171f;
   --code-panel-border: #252a36;
@@ -302,9 +287,6 @@
   --field-bg: #ffffff;
   --field-border: var(--md-outline);
   --field-border-hover: var(--md-on-surface);
-  --selected-bg: var(--md-secondary-container);
-  --selected-border: var(--md-primary);
-  --selected-fg: var(--md-on-secondary-container);
 
   --seg-track-border: var(--md-outline);
   --seg-active-bg: var(--md-secondary-container);
@@ -316,8 +298,6 @@
   --switch-off-border: var(--md-outline);
   --switch-off-knob: var(--md-outline);
 
-  --color-primary: var(--md-primary);
-  --color-primary-500: var(--md-primary);
 
   /* Stat Icon Tonal Containers */
   --stat-primary-bg: var(--md-primary-container);

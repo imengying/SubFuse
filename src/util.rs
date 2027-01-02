@@ -1,5 +1,5 @@
 use base64::Engine;
-use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
 pub fn sha256_hex(data: &[u8]) -> String {
@@ -48,9 +48,6 @@ pub fn b64_encode_url(data: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(data)
 }
 
-pub fn b64_encode_std_nopad(data: &[u8]) -> String {
-    STANDARD_NO_PAD.encode(data)
-}
 
 fn hex_val(b: u8) -> Option<u8> {
     match b {
@@ -96,6 +93,3 @@ pub fn percent_encode(s: &str) -> String {
     out
 }
 
-pub fn trim_ascii(s: &str) -> String {
-    s.trim().to_string()
-}

@@ -1,7 +1,7 @@
 /**
  * `?target=` 的浏览器落地页（无脚本、自包含，防反射 XSS）。
  */
-import { IMPORT_TARGETS, buildImportDeepLink, importTargetLabel, sanitizeName, type ImportTargetId } from './import-targets'
+import { IMPORT_TARGETS, buildImportDeepLink, importTargetLabel, sanitizeName, targetToSubTarget, type ImportTargetId } from './import-targets'
 
 export interface ImportLandingOptions {
   appName: string
@@ -19,9 +19,19 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;')
 }
 
+function linkForTarget(baseLink: string, target: ImportTargetId): string {
+  try {
+    const url = new URL(baseLink)
+    url.searchParams.set('target', targetToSubTarget(target))
+    return url.toString()
+  } catch {
+    return baseLink
+  }
+}
+
 export function buildImportLandingPage(options: ImportLandingOptions): string {
   const deepLink = (target: ImportTargetId): string =>
-    escapeHtml(buildImportDeepLink(target, { url: options.link, name: options.name }))
+    escapeHtml(buildImportDeepLink(target, { url: linkForTarget(options.link, target), name: options.name }))
 
   const appName = escapeHtml(options.appName.trim() || 'SubFuse')
   const subscriptionName = escapeHtml(sanitizeName(options.name) || '未命名订阅')

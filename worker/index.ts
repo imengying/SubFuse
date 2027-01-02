@@ -22,7 +22,6 @@ import { shortHash } from './cache'
 import { isBrowserUa } from './subscription/ua'
 import {
   buildImportDeepLink,
-  importTargetLabel,
   parseImportTarget,
   sanitizeName,
   targetToSubTarget,
@@ -148,7 +147,6 @@ async function routeImport(request: Request, env: Env, url: URL): Promise<Respon
   }
 
   const deepLink = buildImportDeepLink(targetId, { url: link, name: sanitizeName(bundle.name) })
-  void importTargetLabel(targetId)
   return new Response(null, {
     status: 302,
     headers: {

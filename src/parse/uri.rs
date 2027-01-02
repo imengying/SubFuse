@@ -1,5 +1,5 @@
 use crate::ir::{NodeIR, Tls, Transport, Warning};
-use crate::util::{b64_decode_lenient, percent_decode, percent_encode};
+use crate::util::{b64_decode_lenient, percent_decode};
 use std::collections::BTreeMap;
 
 /// 拆出 scheme 之后的原始部分（不 percent 解码）。
@@ -810,9 +810,6 @@ pub fn parse_uri_lines(text: &str) -> (Vec<NodeIR>, Vec<Warning>) {
     (nodes, warnings)
 }
 
-pub fn encode_name(name: &str) -> String {
-    percent_encode(name)
-}
 
 #[cfg(test)]
 mod tests {

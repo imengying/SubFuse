@@ -4,9 +4,8 @@
 //! 同时兼容块式与流式（`{...}` / `[...]`）写法、单双引号与裸标量、字符串/数字端口。
 //! 任意畸形项只记录 warning，不中断整份订阅。
 
-use crate::ir::{NodeIR, Tls, Transport, Warning};
+use crate::ir::{NodeIR, Warning};
 use crate::util::b64_decode_lenient;
-use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum YamlValue {
@@ -917,32 +916,6 @@ pub fn parse_clash_yaml(content: &str) -> (Vec<NodeIR>, Vec<Warning>) {
         }
     }
     (nodes, warnings)
-}
-
-/// 供测试与调试使用：把 NodeIR 序列化为简单 map，便于断言。
-pub fn node_to_map(n: &NodeIR) -> BTreeMap<String, String> {
-    let mut m = BTreeMap::new();
-    m.insert("name".into(), n.name.clone());
-    m.insert("protocol".into(), n.protocol.clone());
-    m.insert("server".into(), n.server.clone());
-    m.insert("port".into(), n.port.to_string());
-    m.insert("network".into(), n.transport.network().to_string());
-    m.insert("sni".into(), n.tls.sni.clone());
-    if !n.transport.ws_path.is_empty() {
-        m.insert("ws_path".into(), n.transport.ws_path.clone());
-    }
-    m.insert("tls".into(), n.tls.enabled.to_string());
-    m
-}
-
-/// 导出辅助：给其他模块构造 Transport
-pub fn empty_transport() -> Transport {
-    Transport::default()
-}
-
-/// 导出辅助：给其他模块构造 Tls
-pub fn empty_tls() -> Tls {
-    Tls::default()
 }
 
 #[cfg(test)]
