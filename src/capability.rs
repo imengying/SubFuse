@@ -7,7 +7,6 @@ pub enum Target {
     Mihomo,
     /// sing-box 1.14+（纯新版 DNS / default_domain_resolver / WireGuard endpoints / ECH）
     SingBox,
-    Uri,
     Surge,
     Loon,
 }
@@ -17,7 +16,6 @@ impl Target {
         match s.trim().to_lowercase().as_str() {
             "mihomo" | "clash" | "stash" => Some(Target::Mihomo),
             "singbox" | "sing-box" => Some(Target::SingBox),
-            "uri" | "base64" | "b64" => Some(Target::Uri),
             "surge" => Some(Target::Surge),
             "loon" => Some(Target::Loon),
             _ => None,
@@ -28,7 +26,6 @@ impl Target {
         match self {
             Target::Mihomo => "mihomo",
             Target::SingBox => "singbox",
-            Target::Uri => "uri",
             Target::Surge => "surge",
             Target::Loon => "loon",
         }
@@ -38,7 +35,6 @@ impl Target {
         match self {
             Target::Mihomo => "text/yaml; charset=utf-8",
             Target::SingBox => "application/json; charset=utf-8",
-            Target::Uri => "text/plain; charset=utf-8",
             Target::Surge | Target::Loon => "text/plain; charset=utf-8",
         }
     }
@@ -47,12 +43,9 @@ impl Target {
 fn protocol_supported(t: Target, protocol: &str) -> bool {
     use Target::*;
     match protocol {
-        "ss" | "vmess" | "trojan" | "hysteria2" => true,
-        "vless" => !matches!(t, Surge),
-        "tuic" => !matches!(t, Uri),
+        "ss" | "vmess" | "trojan" | "vless" | "hysteria2" | "tuic" | "socks5" | "http" => true,
         "anytls" => matches!(t, Mihomo | SingBox | Loon),
         "wireguard" => matches!(t, Mihomo | SingBox | Surge),
-        "socks5" | "http" => !matches!(t, Uri),
         _ => false,
     }
 }
@@ -63,19 +56,19 @@ pub fn check_support(t: Target, n: &NodeIR) -> Option<&'static str> {
     if !protocol_supported(t, &n.protocol) {
         return Some("unsupported_protocol");
     }
-    // 传输层限制
     let network = n.transport.network();
     match t {
         Surge => {
-            if matches!(network, "ws" | "grpc" | "h2" | "http" | "xhttp") {
-                // Surge 目前只支持 TCP TLS / 部分 H2
-                if network != "h2" {
-                    return Some("unsupported_transport");
-                }
+            if matches!(network, "grpc" | "http" | "xhttp") {
+                return Some("unsupported_transport");
+            }
+            // Surge Vision 仅支持纯 TCP 传输
+            if n.protocol == "vless" && n.flow.contains("vision") && network != "tcp" {
+                return Some("unsupported_transport");
             }
         }
         Loon => {
-            if network == "xhttp" || network == "h2" || network == "http" {
+            if matches!(network, "xhttp" | "h2" | "http") {
                 return Some("unsupported_transport");
             }
         }
@@ -84,27 +77,14 @@ pub fn check_support(t: Target, n: &NodeIR) -> Option<&'static str> {
                 return Some("unsupported_transport");
             }
         }
-        Uri => {
-            if network == "xhttp" {
-                return Some("unsupported_transport");
-            }
-        }
         Mihomo => {}
-    }
-    // REALITY
-    if n.tls.is_reality() && matches!(t, Surge) {
-        return Some("unsupported_reality");
     }
     // ECH：mihomo 与 sing-box 1.14+ 均原生支持
     if n.tls.has_ech() && !matches!(t, Mihomo | SingBox) {
         return Some("unsupported_ech");
     }
-    // Vision flow
-    if n.protocol == "vless" && n.flow.contains("vision") && !matches!(t, Mihomo | SingBox | Loon) {
-        return Some("unsupported_flow");
-    }
     // ss 插件
-    if n.protocol == "ss" && !n.plugin.is_empty() && matches!(t, Surge | Uri) && n.plugin != "obfs-local" {
+    if n.protocol == "ss" && !n.plugin.is_empty() && matches!(t, Surge) && n.plugin != "obfs-local" {
         return Some("unsupported_plugin");
     }
     None
@@ -146,29 +126,44 @@ mod tests {
         assert!(check_support(Target::Mihomo, &n).is_none());
         assert!(check_support(Target::SingBox, &n).is_none());
         assert!(check_support(Target::Loon, &n).is_none());
-        assert_eq!(check_support(Target::Uri, &n), Some("unsupported_protocol"));
         assert_eq!(check_support(Target::Surge, &n), Some("unsupported_protocol"));
     }
 
     #[test]
-    fn reality_filtered_for_surge_and_vless_unsupported() {
+    fn surge_supports_vless_reality_vision_and_ws() {
         let n = vless_reality();
-        // Surge 不认 vless，协议检查先命中
-        assert_eq!(check_support(Target::Surge, &n), Some("unsupported_protocol"));
-        // mihomo / sing-box 支持 reality
+        assert!(check_support(Target::Surge, &n).is_none());
         assert!(check_support(Target::Mihomo, &n).is_none());
         assert!(check_support(Target::SingBox, &n).is_none());
+        assert!(check_support(Target::Loon, &n).is_none());
+
+        let mut ws = NodeIR {
+            name: "W".into(),
+            protocol: "vless".into(),
+            server: "example.com".into(),
+            port: 443,
+            uuid: "u".into(),
+            tls: Tls { enabled: true, ..Default::default() },
+            ..Default::default()
+        };
+        ws.transport.network = "ws".into();
+        assert!(check_support(Target::Surge, &ws).is_none());
+
+        let mut grpc = ws.clone();
+        grpc.transport.network = "grpc".into();
+        assert_eq!(check_support(Target::Surge, &grpc), Some("unsupported_transport"));
     }
 
     #[test]
-    fn surge_supports_ss_vmess_trojan_hy2_tuic_wireguard() {
-        for proto in ["ss", "vmess", "trojan", "hysteria2", "tuic", "wireguard"] {
+    fn surge_supports_modern_protocols() {
+        for proto in ["ss", "vmess", "trojan", "vless", "hysteria2", "tuic", "wireguard"] {
             let n = NodeIR {
                 name: "N".into(),
                 protocol: proto.into(),
                 server: "example.com".into(),
                 port: 443,
                 password: "pw".into(),
+                uuid: "u".into(),
                 udp: Some(true),
                 ..Default::default()
             };
@@ -188,9 +183,13 @@ mod tests {
     }
 
     #[test]
-    fn target_parse_handles_singbox_and_unknown() {
+    fn target_parse_handles_supported_targets_and_rejects_uri() {
         assert_eq!(Target::parse("singbox"), Some(Target::SingBox));
         assert_eq!(Target::parse("sing-box"), Some(Target::SingBox));
+        assert_eq!(Target::parse("surge"), Some(Target::Surge));
+        assert_eq!(Target::parse("loon"), Some(Target::Loon));
+        assert_eq!(Target::parse("uri"), None);
+        assert_eq!(Target::parse("b64"), None);
         assert_eq!(Target::parse("unknown"), None);
     }
 
@@ -203,6 +202,6 @@ mod tests {
         assert!(check_support(Target::Mihomo, &n).is_none());
         assert!(check_support(Target::SingBox, &n).is_none());
         assert_eq!(check_support(Target::Loon, &n), Some("unsupported_ech"));
-        assert_eq!(check_support(Target::Uri, &n), Some("unsupported_ech"));
+        assert_eq!(check_support(Target::Surge, &n), Some("unsupported_ech"));
     }
 }

@@ -7,26 +7,26 @@ export const DEFAULT_SUBSCRIPTION_TARGET = 'mihomo'
 export function detectTargetFromUa(ua: string | null | undefined): string | null {
   const lower = (ua ?? '').toLowerCase()
   if (!lower) return null
-  if (lower.includes('sing-box') || lower.includes('sfa/') || lower.includes('sfi/') || lower.includes('nekobox')) {
+  if (
+    lower.includes('sing-box') ||
+    lower.includes('sfa/') ||
+    lower.includes('sfi/') ||
+    lower.includes('nekobox') ||
+    lower.includes('hiddify')
+  ) {
     return 'singbox'
   }
-  if (lower.includes('clash') || lower.includes('mihomo') || lower.includes('stash') || lower.includes('flclash')) {
+  if (
+    lower.includes('clash') ||
+    lower.includes('mihomo') ||
+    lower.includes('stash') ||
+    lower.includes('flclash') ||
+    lower.includes('shadowrocket')
+  ) {
     return 'mihomo'
   }
   if (lower.includes('surge')) return 'surge'
   if (lower.includes('loon')) return 'loon'
-  if (
-    lower.includes('shadowrocket') ||
-    lower.includes('v2rayng') ||
-    lower.includes('hiddify') ||
-    lower.includes('v2rayn') ||
-    lower.includes('quantumult') ||
-    lower.includes('streisand') ||
-    lower.includes('v2box') ||
-    lower.includes('nekoray')
-  ) {
-    return 'uri'
-  }
   return null
 }
 

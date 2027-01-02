@@ -3,7 +3,7 @@
  * 边界都在这里断言：组件文件只负责接线，不该为了覆盖率去模拟指针事件。
  */
 import { describe, expect, test } from 'bun:test'
-import { resolveDrop, resolveEdge, resolveReorder, resolveStep, resolveSwap } from '../web/src/ui/sortable-order'
+import { applyVisibleOrder, autoOrderByRegion, resolveDrop, resolveDropWithLocks, resolveEdge, resolveReorder, resolveStep, resolveSwap } from '../web/src/ui/sortable-order'
 
 const IDS = ['a', 'b', 'c', 'd']
 
@@ -57,5 +57,28 @@ describe('拖拽排序纯逻辑', () => {
     expect(resolveEdge(IDS, 'a', 'first')).toBeNull()
     expect(resolveEdge(IDS, 'd', 'last')).toBeNull()
     expect(resolveEdge(IDS, 'zzz', 'first')).toBeNull()
+  })
+
+  test('带锁定的插入与互换：锁定项原地不动，其余顺延', () => {
+    const locked = new Set(['b'])
+    expect(resolveDropWithLocks(IDS, 'a', 'd', locked, 'insert')).toEqual(['c', 'b', 'd', 'a'])
+    expect(resolveDropWithLocks(IDS, 'd', 'a', locked, 'swap')).toEqual(['d', 'b', 'c', 'a'])
+    expect(resolveDropWithLocks(IDS, 'b', 'c', locked, 'insert')).toBeNull()
+    expect(resolveDropWithLocks(IDS, 'a', 'b', locked, 'swap')).toBeNull()
+  })
+
+  test('过滤态重排只动可见项槽位，隐藏项留在原地', () => {
+    expect(applyVisibleOrder(['a', 'b', 'c', 'd'], ['a', 'c'], ['c', 'a'])).toEqual(['c', 'b', 'a', 'd'])
+  })
+
+  test('按地区一键排序并保护锁定项位置', () => {
+    const list = [
+      { id: '1', name: '美国-01' },
+      { id: '2', name: '日本-东京' },
+      { id: '3', name: '香港-01' },
+      { id: '4', name: '新加坡-01' },
+    ]
+    expect(autoOrderByRegion(list)).toEqual(['3', '2', '4', '1'])
+    expect(autoOrderByRegion(list, new Set(['1']))).toEqual(['1', '3', '2', '4'])
   })
 })

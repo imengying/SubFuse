@@ -10,7 +10,6 @@ import type { AppState, PreviewResult } from '../types'
 const TARGETS = [
   { value: 'mihomo', label: 'mihomo / Clash' },
   { value: 'singbox', label: 'sing-box' },
-  { value: 'uri', label: '分享链接' },
   { value: 'surge', label: 'Surge' },
   { value: 'loon', label: 'Loon' },
 ] as const
@@ -89,9 +88,7 @@ export function renderPreview(
                 ? 'json'
                 : view.target === 'surge' || view.target === 'loon'
                   ? 'conf'
-                  : view.target === 'uri'
-                    ? 'txt'
-                    : 'yaml'
+                  : 'yaml'
             link.download = `${profile?.name ?? 'config'}.${ext}`
             link.click()
             URL.revokeObjectURL(link.href)

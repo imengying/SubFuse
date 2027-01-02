@@ -24,7 +24,6 @@ import { readArtifact, writeArtifact } from '../artifact'
 
 export interface SubParams {
   target?: string | null
-  format?: string | null
   ua?: string | null
 }
 
@@ -77,8 +76,7 @@ async function serveProfile(
   opts: SubOptions,
 ): Promise<Response> {
   const waitUntil = opts.waitUntil
-  const wantsB64 = params.format === 'b64'
-  const target = wantsB64 ? 'uri' : resolveTarget(params)
+  const target = resolveTarget(params)
 
   const variant = variantKey(target)
   const cacheKey = `${CACHE_ORIGIN}/sub/v1/p${bundle.id}/r${bundle.revision}/${variant}/${credHash}`

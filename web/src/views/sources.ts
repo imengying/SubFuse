@@ -8,6 +8,7 @@ import {
   field,
   note,
   openDialog,
+  segmented,
   switchField,
   textareaInput,
   textInput,
@@ -60,24 +61,17 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
     }
     syncKindVisibility()
 
-    const kindSwitch = el(
-      'div',
-      { class: 'segmented', attrs: { role: 'tablist', 'aria-label': '源类型' } },
-      ...[
+    const kindSwitch = segmented<'remote' | 'manual'>(
+      [
         { value: 'remote', label: '远端订阅' },
         { value: 'manual', label: '手工导入' },
-      ].map((opt) => {
-        const btn = el('button', {
-          text: opt.label,
-          attrs: { type: 'button', role: 'tab', 'aria-selected': kind === opt.value ? 'true' : 'false' },
-        })
-        btn.addEventListener('click', () => {
-          kind = opt.value as 'remote' | 'manual'
-          kindSwitch.querySelectorAll('button').forEach((b) => b.setAttribute('aria-selected', String(b === btn)))
-          syncKindVisibility()
-        })
-        return btn
-      }),
+      ],
+      kind,
+      (next) => {
+        kind = next
+        syncKindVisibility()
+      },
+      '源类型',
     )
 
     const body = el(
@@ -163,6 +157,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
       source.kind === 'remote'
         ? asyncButton({
             label: '刷新',
+            variant: 'tonal',
             iconPath: ICONS.refresh,
             size: 'sm',
             pendingLabel: '刷新中…',
@@ -183,6 +178,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
           })
         : button({
             label: '导入节点',
+            variant: 'tonal',
             iconPath: ICONS.upload,
             size: 'sm',
             onClick: () => openNodeImport(api, state.sources, reload, source),
@@ -195,7 +191,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
         attrs: { type: 'button', title: '编辑', 'aria-label': `编辑 ${source.name}` },
         on: { click: () => openEditor(source) },
       },
-      icon(ICONS.edit, 15),
+      icon(ICONS.edit, 18),
     )
 
     const delBtn = el(
@@ -222,7 +218,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
           },
         },
       },
-      icon(ICONS.trash, 15),
+      icon(ICONS.trash, 18),
     )
 
     const meta = el(

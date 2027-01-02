@@ -12,7 +12,7 @@ export function card(title: string, content: Node, subtitle?: string, options: C
     ? el(
         'h2',
         { class: 'card-title card-title-icon' },
-        el('span', { class: `card-icon ${options.iconClass ?? 'accent-primary'}` }, icon(options.iconPath, 17)),
+        el('span', { class: `card-icon ${options.iconClass ?? 'accent-primary'}` }, icon(options.iconPath, 19)),
         el('span', { text: title }),
       )
     : el('h2', { class: 'card-title', text: title })

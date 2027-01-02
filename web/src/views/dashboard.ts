@@ -80,7 +80,7 @@ export function renderDashboard(
   const healthPill = el(
     'span',
     { class: `badge ${health.tone !== 'default' ? `badge-${health.tone}` : ''} hero-badge` },
-    icon(health.iconPath, 12),
+    icon(health.iconPath, 15),
     el('span', { text: health.label }),
   )
 
@@ -95,7 +95,7 @@ export function renderDashboard(
   const heroMeta = el(
     'p',
     { class: 'hero-meta' },
-    el('span', { class: 'hero-meta-item' }, icon(ICONS.clock, 13), el('span', { text: `最近刷新 ${formatRelative(latestRefreshAt)}` })),
+    el('span', { class: 'hero-meta-item' }, icon(ICONS.clock, 15), el('span', { text: `最近刷新 ${formatRelative(latestRefreshAt)}` })),
     el('span', { text: `远端 ${remoteSources.length} / 手工 ${manualSources.length}` }),
     el('span', { text: `可用节点 ${activeNodes.length}` }),
   )
@@ -108,7 +108,7 @@ export function renderDashboard(
       on: { click: () => navigate(state.sources.length ? 'subscriptions' : 'nodes', !state.sources.length || !state.profiles.length) },
     },
     el('span', { text: !state.sources.length ? '导入节点' : !state.profiles.length ? '创建订阅' : '订阅链接' }),
-    icon(ICONS.arrowRight, 15),
+    icon(ICONS.arrowRight, 17),
   )
 
   const heroCard = el(
@@ -147,7 +147,7 @@ export function renderDashboard(
         'div',
         { class: 'stat-head' },
         el('span', { class: 'stat-label', text: opts.label }),
-        el('span', { class: `stat-icon ${opts.accentClass}` }, icon(opts.iconPath, 18)),
+        el('span', { class: `stat-icon ${opts.accentClass}` }, icon(opts.iconPath, 20)),
       ),
       el('div', { class: 'stat-value', text: String(opts.value) }),
       el('div', { class: 'stat-hint', text: opts.hint }),
@@ -285,7 +285,7 @@ export function renderDashboard(
       on: { click: () => navigate('sources') },
     },
     el('span', { text: '管理源' }),
-    icon(ICONS.arrowRight, 14),
+    icon(ICONS.arrowRight, 16),
   )
 
   return el(

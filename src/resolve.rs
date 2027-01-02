@@ -422,7 +422,7 @@ mod tests {
     #[test]
     fn unsupported_nodes_are_filtered_with_reason() {
         let profile = ProfileSpec {
-            target: "uri".into(),
+            target: "surge".into(),
             ..Default::default()
         };
         let req = PlanRequest {

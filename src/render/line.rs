@@ -3,6 +3,18 @@
 use crate::ir::NodeIR;
 use crate::resolve::{PlanResponse, ResolvedGroup};
 
+fn push_surge_ws(line: &mut String, n: &NodeIR) {
+    if n.transport.network() == "ws" {
+        line.push_str(", ws=true");
+        if !n.transport.ws_path.is_empty() {
+            line.push_str(&format!(", ws-path={}", n.transport.ws_path));
+        }
+        if !n.transport.ws_host.is_empty() {
+            line.push_str(&format!(", ws-headers=Host:{}", n.transport.ws_host));
+        }
+    }
+}
+
 fn surge_node_line(n: &NodeIR) -> Option<String> {
     let host = &n.server;
     match n.protocol.as_str() {
@@ -29,6 +41,7 @@ fn surge_node_line(n: &NodeIR) -> Option<String> {
                 "{} = vmess, {}, {}, username={}, vmess-aead=true",
                 n.name, host, n.port, n.uuid
             );
+            push_surge_ws(&mut line, n);
             if n.tls.enabled {
                 line.push_str(", tls=true");
                 if !n.tls.sni.is_empty() {
@@ -45,11 +58,46 @@ fn surge_node_line(n: &NodeIR) -> Option<String> {
                 "{} = trojan, {}, {}, password={}",
                 n.name, host, n.port, n.password
             );
+            push_surge_ws(&mut line, n);
             if !n.tls.sni.is_empty() {
                 line.push_str(&format!(", sni={}", n.tls.sni));
             }
             if n.tls.skip_cert_verify {
                 line.push_str(", skip-cert-verify=true");
+            }
+            Some(line)
+        }
+        "vless" => {
+            let mut line = format!(
+                "{} = vless, {}, {}, username={}",
+                n.name, host, n.port, n.uuid
+            );
+            if !n.flow.is_empty() {
+                line.push_str(&format!(", flow={}", n.flow));
+            }
+            push_surge_ws(&mut line, n);
+            if n.tls.is_reality() {
+                if !n.tls.sni.is_empty() {
+                    line.push_str(&format!(", sni={}", n.tls.sni));
+                }
+                line.push_str(&format!(", reality-public-key={}", n.tls.reality_public_key));
+                if !n.tls.reality_short_id.is_empty() {
+                    line.push_str(&format!(", reality-short-id={}", n.tls.reality_short_id));
+                }
+                if !n.tls.fingerprint.is_empty() {
+                    line.push_str(&format!(", client-fingerprint={}", n.tls.fingerprint));
+                }
+            } else if n.tls.enabled {
+                line.push_str(", tls=true");
+                if !n.tls.sni.is_empty() {
+                    line.push_str(&format!(", sni={}", n.tls.sni));
+                }
+                if n.tls.skip_cert_verify {
+                    line.push_str(", skip-cert-verify=true");
+                }
+            }
+            if n.udp == Some(true) {
+                line.push_str(", udp-relay=true");
             }
             Some(line)
         }
@@ -365,17 +413,61 @@ mod tests {
     }
 
     #[test]
-    fn surge_filters_unsupported_protocols() {
-        let n = NodeIR {
-            name: "V".into(),
+    fn surge_renders_vless_reality_ws_and_filters_anytls() {
+        let reality = NodeIR {
+            name: "V-Reality".into(),
             protocol: "vless".into(),
             server: "example.com".into(),
             port: 443,
-            uuid: "u".into(),
-            tls: Tls { enabled: true, ..Default::default() },
+            uuid: "uuid-1".into(),
+            flow: "xtls-rprx-vision".into(),
+            tls: Tls {
+                enabled: true,
+                sni: "www.microsoft.com".into(),
+                reality_public_key: "PUBKEY".into(),
+                reality_short_id: "abcd".into(),
+                fingerprint: "chrome".into(),
+                ..Default::default()
+            },
             ..Default::default()
         };
-        assert!(surge_node_line(&n).is_none());
+        let line = surge_node_line(&reality).unwrap();
+        assert_eq!(
+            line,
+            "V-Reality = vless, example.com, 443, username=uuid-1, flow=xtls-rprx-vision, sni=www.microsoft.com, reality-public-key=PUBKEY, reality-short-id=abcd, client-fingerprint=chrome"
+        );
+
+        let mut ws = NodeIR {
+            name: "V-WS".into(),
+            protocol: "vless".into(),
+            server: "ws.example.com".into(),
+            port: 443,
+            uuid: "uuid-2".into(),
+            tls: Tls {
+                enabled: true,
+                sni: "cdn.example.com".into(),
+                skip_cert_verify: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        ws.transport.network = "ws".into();
+        ws.transport.ws_path = "/vless".into();
+        ws.transport.ws_host = "cdn.example.com".into();
+        let ws_line = surge_node_line(&ws).unwrap();
+        assert!(ws_line.contains("username=uuid-2"));
+        assert!(ws_line.contains("ws=true, ws-path=/vless, ws-headers=Host:cdn.example.com"));
+        assert!(ws_line.contains("tls=true, sni=cdn.example.com, skip-cert-verify=true"));
+
+        let anytls = NodeIR {
+            name: "A".into(),
+            protocol: "anytls".into(),
+            server: "example.com".into(),
+            port: 443,
+            password: "pw".into(),
+            ..Default::default()
+        };
+        assert!(surge_node_line(&anytls).is_none());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 /**
- * 一键导入客户端深链表（语义与 subboost-worker-lite 一致）。
+ * 一键导入客户端深链表。
  * 注意：Shadowrocket 的 sub:// 之后必须是**标准 base64**（保留 + / =）。
  */
 export type ImportTargetId =
@@ -9,7 +9,6 @@ export type ImportTargetId =
   | 'singbox'
   | 'surge'
   | 'loon'
-  | 'v2rayng'
 
 export interface ImportTarget {
   id: ImportTargetId
@@ -19,11 +18,10 @@ export interface ImportTarget {
 export const IMPORT_TARGETS: readonly ImportTarget[] = [
   { id: 'clash', label: 'Clash / Mihomo' },
   { id: 'mihomo', label: 'Mihomo Party' },
-  { id: 'shadowrocket', label: 'Shadowrocket' },
   { id: 'singbox', label: 'sing-box' },
   { id: 'surge', label: 'Surge' },
   { id: 'loon', label: 'Loon' },
-  { id: 'v2rayng', label: 'v2rayNG' },
+  { id: 'shadowrocket', label: 'Shadowrocket' },
 ]
 
 const IDS = new Set<string>(IMPORT_TARGETS.map((t) => t.id))
@@ -55,16 +53,6 @@ export interface ImportDeepLinkOptions {
   name: string
 }
 
-function withShareLinkFormat(rawUrl: string): string {
-  try {
-    const parsed = new URL(rawUrl)
-    parsed.searchParams.set('format', 'b64')
-    return parsed.toString()
-  } catch {
-    return rawUrl
-  }
-}
-
 export function buildImportDeepLink(target: ImportTargetId, options: ImportDeepLinkOptions): string {
   const url = encodeURIComponent(options.url)
   const name = encodeURIComponent(sanitizeName(options.name))
@@ -81,16 +69,15 @@ export function buildImportDeepLink(target: ImportTargetId, options: ImportDeepL
       return `surge://install-config?url=${url}`
     case 'loon':
       return `loon://import?url=${url}`
-    case 'v2rayng':
-      return `v2rayng://install-sub?url=${encodeURIComponent(withShareLinkFormat(options.url))}#${name}`
   }
 }
 
-/** 该导入目标对应的 /sub 输出形态（用于落地页说明与深链） */
+/** 该导入目标对应的订阅输出格式 */
 export function targetToSubTarget(target: ImportTargetId): string {
   switch (target) {
     case 'clash':
     case 'mihomo':
+    case 'shadowrocket':
       return 'mihomo'
     case 'singbox':
       return 'singbox'
@@ -98,8 +85,5 @@ export function targetToSubTarget(target: ImportTargetId): string {
       return 'surge'
     case 'loon':
       return 'loon'
-    case 'v2rayng':
-    case 'shadowrocket':
-      return 'uri'
   }
 }

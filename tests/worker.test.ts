@@ -276,16 +276,17 @@ describe('SubFuse Worker 集成链路', () => {
     expect(cfg.route?.default_domain_resolver).toBe('dns_local')
   })
 
-  test('UA 识别 shadowrocket 及 ?format=b64 → base64 订阅', async () => {
-    const res = await call(`/${profileToken}`, { headers: { 'user-agent': 'Shadowrocket/2000' } })
-    expect(res.status).toBe(200)
-    const body = await res.text()
-    const decoded = atob(body.trim())
-    expect(decoded).toContain('vless://')
+  test('UA 识别 Surge 输出 VLESS REALITY 配置，Loon 正常输出', async () => {
+    const surge = await call(`/${profileToken}`, { headers: { 'user-agent': 'Surge iOS/3200' } })
+    expect(surge.status).toBe(200)
+    const surgeBody = await surge.text()
+    expect(surgeBody).toContain('[Proxy]')
+    expect(surgeBody).toContain('= vless,')
+    expect(surgeBody).toContain('ws=true, ws-path=/ws, tls=true')
 
-    const b64 = await call(`/${profileToken}?format=b64`, { headers: { 'user-agent': 'clash-verge/1.7.0' } })
-    expect(b64.status).toBe(200)
-    expect(atob((await b64.text()).trim())).toContain('vless://')
+    const loon = await call(`/${profileToken}`, { headers: { 'user-agent': 'Loon/3.0' } })
+    expect(loon.status).toBe(200)
+    expect(await loon.text()).toContain('[Proxy]')
   })
 
   test('未知 token 返回 404', async () => {

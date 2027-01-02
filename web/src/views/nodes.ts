@@ -229,16 +229,20 @@ export function renderNodes(
 
       return el(
         'div',
-        { class: 'list-item' },
-        checkbox,
+        { class: 'list-item list-item-node' },
         el(
           'div',
-          { class: 'list-item-main' },
-          meta,
-          el('span', {
-            class: 'muted text-2xs break-words mono',
-            text: `${node.server}:${node.port} · ${sourceName(node.source_id)}${node.parse_warning ? ` · 警告：${node.parse_warning}` : ''}`,
-          }),
+          { class: 'node-item-lead' },
+          checkbox,
+          el(
+            'div',
+            { class: 'list-item-main' },
+            meta,
+            el('span', {
+              class: 'muted text-2xs break-words mono',
+              text: `${node.server}:${node.port} · ${sourceName(node.source_id)}${node.parse_warning ? ` · 警告：${node.parse_warning}` : ''}`,
+            }),
+          ),
         ),
         el(
           'div',
@@ -250,7 +254,7 @@ export function renderNodes(
               attrs: { type: 'button', title: '编辑节点', 'aria-label': `编辑 ${node.display_name ?? node.name}` },
               on: { click: () => openEditNode(api, node, () => reload()) },
             },
-            icon(ICONS.edit, 15),
+            icon(ICONS.edit, 18),
           ),
           el(
             'button',
@@ -259,7 +263,7 @@ export function renderNodes(
               attrs: { type: 'button', title: '删除节点', 'aria-label': `删除 ${node.display_name ?? node.name}` },
               on: { click: () => void runCleanup('delete', [node.node_key]) },
             },
-            icon(ICONS.trash, 15),
+            icon(ICONS.trash, 18),
           ),
         ),
       )

@@ -92,7 +92,7 @@ export function renderSubscriptions(
           attrs: { type: 'button', title: '二维码与分享', 'aria-label': `分享 ${profile.name}` },
           on: { click: () => openShareDialog(profile) },
         },
-        icon(ICONS.qr, 16),
+        icon(ICONS.qr, 18),
       ),
       el(
         'button',
@@ -106,7 +106,7 @@ export function renderSubscriptions(
             },
           },
         },
-        icon(ICONS.copy, 16),
+        icon(ICONS.copy, 18),
       ),
       el(
         'button',
@@ -115,7 +115,7 @@ export function renderSubscriptions(
           attrs: { type: 'button', title: '配置预览', 'aria-label': `预览 ${profile.name}` },
           on: { click: () => openPreview(profile) },
         },
-        icon(ICONS.eye, 16),
+        icon(ICONS.eye, 18),
       ),
       el(
         'button',
@@ -124,7 +124,7 @@ export function renderSubscriptions(
           attrs: { type: 'button', title: '管理节点分组', 'aria-label': `管理 ${profile.name} 节点分组` },
           on: { click: () => openNodeGroups(profile) },
         },
-        icon(ICONS.folder, 16),
+        icon(ICONS.folder, 18),
       ),
       el(
         'button',
@@ -133,7 +133,7 @@ export function renderSubscriptions(
           attrs: { type: 'button', title: '编辑', 'aria-label': `编辑 ${profile.name}` },
           on: { click: () => openEditor(profile) },
         },
-        icon(ICONS.edit, 16),
+        icon(ICONS.edit, 18),
       ),
       el(
         'button',
@@ -160,7 +160,7 @@ export function renderSubscriptions(
             },
           },
         },
-        icon(ICONS.refresh, 16),
+        icon(ICONS.refresh, 18),
       ),
       el(
         'button',
@@ -186,7 +186,7 @@ export function renderSubscriptions(
             },
           },
         },
-        icon(ICONS.trash, 16),
+        icon(ICONS.trash, 18),
       ),
     )
 

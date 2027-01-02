@@ -57,7 +57,8 @@ describe('client UA detection', () => {
     expect(detectTargetFromUa('sing-box 1.14.0')).toBe('singbox')
     expect(detectTargetFromUa('Surge iOS/3000')).toBe('surge')
     expect(detectTargetFromUa('Loon/2.0')).toBe('loon')
-    expect(detectTargetFromUa('Shadowrocket/2000')).toBe('uri')
+    expect(detectTargetFromUa('Shadowrocket/2000')).toBe('mihomo')
+    expect(detectTargetFromUa('Hiddify/2.0')).toBe('singbox')
     expect(detectTargetFromUa('curl/8.0')).toBeNull()
   })
 
@@ -84,18 +85,13 @@ describe('import targets', () => {
     expect(b64).not.toContain('_')
   })
 
-  test('v2rayng deep link forces format=b64', () => {
-    const link = buildImportDeepLink('v2rayng', { url: 'https://example.com/x', name: 'n' })
-    expect(decodeURIComponent(link)).toContain('format=b64')
-  })
-
   test('sanitizeName strips CRLF and truncates', () => {
     expect(sanitizeName('a\r\nb')).toBe('a b')
     expect(sanitizeName('x'.repeat(200)).length).toBe(80)
   })
 
   test('targetToSubTarget maps correctly', () => {
-    expect(targetToSubTarget('v2rayng')).toBe('uri')
+    expect(targetToSubTarget('shadowrocket')).toBe('mihomo')
     expect(targetToSubTarget('clash')).toBe('mihomo')
     expect(targetToSubTarget('singbox')).toBe('singbox')
   })

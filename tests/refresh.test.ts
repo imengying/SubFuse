@@ -73,7 +73,7 @@ async function source(content: string) {
 async function bind(keys: string[], name = 'Room') {
   const { id } = await api('/api/profiles', { name: '订阅' })
   const group = await api('/api/node-groups', { profile_id: id, name, selections: keys.map((node_key) => ({ node_key })) })
-  const [profile] = (await api('/api/profiles')).profiles
+  const profile = (await api('/api/profiles')).profiles.find((p: any) => p.id === id)
   return {
     id, gid: group.id,
     sub: (target = 'mihomo') => request(`/${profile.token}?target=${target}`),
@@ -205,13 +205,20 @@ test('失效成员使整个建组操作回滚，修正后同名重试成功', as
   expect((await create([key])).status).toBe(201)
 })
 
-test('目标格式过滤掉所有节点时返回 422，预览保留原因', async () => {
-  const remote = await source(VLESS.replace('&sid=', '&flow=xtls-rprx-vision&sid='))
-  const p = await bind([remote.key])
-  for (const target of ['uri', 'surge']) {
-    expect((await p.sub(target)).status).toBe(422)
-    expect((await p.preview(target)).filtered).toHaveLength(1)
-  }
+test('Surge 支持 VLESS REALITY+Vision；目标格式过滤掉所有节点时返回 422，预览保留原因', async () => {
+  const vlessSrc = await source(VLESS.replace('&sid=', '&flow=xtls-rprx-vision&sid='))
+  const pVless = await bind([vlessSrc.key])
+  const surgeOk = await pVless.sub('surge')
+  expect(surgeOk.status).toBe(200)
+  const surgeText = await surgeOk.text()
+  expect(surgeText).toContain('= vless,')
+  expect(surgeText).toContain('flow=xtls-rprx-vision')
+  expect(surgeText).toContain('reality-public-key=')
+
+  const anytlsSrc = await source('anytls://pw@a.example.com:443#AnyTLS')
+  const pAny = await bind([anytlsSrc.key])
+  expect((await pAny.sub('surge')).status).toBe(422)
+  expect((await pAny.preview('surge')).filtered).toHaveLength(1)
 })
 
 test('批量停用可逆，恢复后仍保留组内设置', async () => {

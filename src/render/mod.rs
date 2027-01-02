@@ -3,7 +3,6 @@
 pub mod line;
 pub mod mihomo;
 pub mod singbox;
-pub mod uri;
 
 use crate::capability::Target;
 use crate::resolve::{PlanResponse, RenderRequest, RenderResponse, RenderStats, plan};
@@ -13,7 +12,6 @@ pub fn render_plan(plan: &PlanResponse, target: Target, profile_name: &str) -> (
     let content = match target {
         Target::Mihomo => mihomo::render_mihomo(plan, profile_name),
         Target::SingBox => singbox::render_singbox_text(plan),
-        Target::Uri => uri::render_base64(plan),
         Target::Surge => line::render_surge(plan),
         Target::Loon => line::render_loon(plan),
     };
@@ -79,7 +77,7 @@ mod tests {
 
     #[test]
     fn dispatches_all_targets() {
-        for target in ["mihomo", "singbox", "uri", "surge", "loon"] {
+        for target in ["mihomo", "singbox", "surge", "loon"] {
             let r = render(request(target, "trojan"));
             assert!(r.ok);
             assert!(!r.content.is_empty(), "target {target} produced empty content");
@@ -94,7 +92,7 @@ mod tests {
             render(request("singbox", "trojan")).content_type,
             "application/json; charset=utf-8"
         );
-        assert_eq!(render(request("uri", "trojan")).content_type, "text/plain; charset=utf-8");
+        assert_eq!(render(request("surge", "trojan")).content_type, "text/plain; charset=utf-8");
     }
 
     #[test]

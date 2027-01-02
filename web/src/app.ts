@@ -1,7 +1,7 @@
 /**
  * 应用外壳：登录态检查、持久化单行页头与底栏（切主题/刷新数据不拆壳、不闪烁）、页面路由。
  */
-import { brandLogo, clear, el, icon, ICONS, mount } from './ui/dom'
+import { brandLogo, clear, el, icon, ICONS, ICONS_ACTIVE, mount } from './ui/dom'
 import { button } from './ui/components'
 import { applyTheme, getCurrentTheme, persistTheme, type ThemeName } from './theme'
 import { apiErrorMessage, createApiClient, type ApiClient } from './api'
@@ -18,14 +18,14 @@ import type { AppState, NodeItem, ProfileBundle } from './types'
 
 type PageId = 'dashboard' | 'sources' | 'nodes' | 'node-groups' | 'subscriptions' | 'preview' | 'settings'
 
-const NAV: { id: PageId; label: string; icon: string }[] = [
-  { id: 'dashboard', label: '仪表板', icon: ICONS.dashboard },
-  { id: 'sources', label: '源管理', icon: ICONS.layers },
-  { id: 'nodes', label: '节点池', icon: ICONS.nodes },
-  { id: 'node-groups', label: '节点分组', icon: ICONS.folder },
-  { id: 'subscriptions', label: '订阅链接', icon: ICONS.link },
-  { id: 'preview', label: '配置预览', icon: ICONS.code },
-  { id: 'settings', label: '设置', icon: ICONS.gear },
+const NAV: { id: PageId; label: string; icon: string; activeIcon: string }[] = [
+  { id: 'dashboard', label: '仪表板', icon: ICONS.dashboard, activeIcon: ICONS_ACTIVE.dashboard },
+  { id: 'sources', label: '源管理', icon: ICONS.layers, activeIcon: ICONS_ACTIVE.layers },
+  { id: 'nodes', label: '节点池', icon: ICONS.nodes, activeIcon: ICONS_ACTIVE.nodes },
+  { id: 'node-groups', label: '节点分组', icon: ICONS.folder, activeIcon: ICONS_ACTIVE.folder },
+  { id: 'subscriptions', label: '订阅链接', icon: ICONS.link, activeIcon: ICONS_ACTIVE.link },
+  { id: 'preview', label: '配置预览', icon: ICONS.code, activeIcon: ICONS_ACTIVE.code },
+  { id: 'settings', label: '设置', icon: ICONS.gear, activeIcon: ICONS_ACTIVE.gear },
 ]
 
 function readPageFromHash(): PageId {
@@ -63,7 +63,7 @@ export function bootApp(root: HTMLElement): void {
   }
   const previewView: PreviewState = { profileId: null, target: 'mihomo' }
   // 节点分组页的可折叠区展开状态与订阅筛选：留在 App 层，reload 后不收起
-  const nodeGroupsView: NodeGroupsViewState = { profileId: 'all', expandedGroups: new Set<number>(), pending: new Set() }
+  const nodeGroupsView: NodeGroupsViewState = { profileId: 'all', expandedGroups: new Set<number>(), pending: new Set(), mode: 'bind', sortGroupId: null }
 
   let stateRequest = 0
   let nodesRequest = 0
@@ -76,6 +76,8 @@ export function bootApp(root: HTMLElement): void {
     nodesView.search = nodesView.status = ''
     nodesView.sourceId = nodeGroupsView.profileId = 'all'
     nodeGroupsView.expandedGroups.clear()
+    nodeGroupsView.mode = 'bind'
+    nodeGroupsView.sortGroupId = null
     previewView.profileId = null
   }
 
@@ -171,7 +173,7 @@ export function bootApp(root: HTMLElement): void {
     const label = dark ? '切换到浅色主题' : '切换到深色主题'
     btn.title = label
     btn.setAttribute('aria-label', label)
-    btn.replaceChildren(icon(dark ? ICONS.sun : ICONS.moon, 16))
+    btn.replaceChildren(icon(dark ? ICONS.sun : ICONS.moon, 20))
   }
 
   function createShell(): ShellRefs {
@@ -182,10 +184,16 @@ export function bootApp(root: HTMLElement): void {
     const topButtons = new Map<PageId, { btn: HTMLButtonElement; countEl: HTMLElement }>()
     for (const item of NAV) {
       const countEl = el('span', { class: 'nav-count', attrs: { hidden: true } })
+      const iconStack = el(
+        'span',
+        { class: 'nav-icon-stack' },
+        el('span', { class: 'nav-icon-outline' }, icon(item.icon, 18)),
+        el('span', { class: 'nav-icon-filled' }, icon(item.activeIcon, 18)),
+      )
       const btn = el(
         'button',
         { attrs: { type: 'button' } },
-        icon(item.icon, 15),
+        iconStack,
         el('span', { text: item.label }),
         countEl,
       ) as HTMLButtonElement
@@ -241,7 +249,13 @@ export function bootApp(root: HTMLElement): void {
     const bottomButtons = new Map<PageId, { btn: HTMLButtonElement; badgeEl: HTMLElement }>()
     for (const item of NAV) {
       const badgeEl = el('span', { class: 'bottom-nav-badge', attrs: { hidden: true } })
-      const iconWrap = el('span', { class: 'bottom-nav-icon' }, icon(item.icon, 18), badgeEl)
+      const iconWrap = el(
+        'span',
+        { class: 'bottom-nav-icon' },
+        el('span', { class: 'nav-icon-outline' }, icon(item.icon, 20)),
+        el('span', { class: 'nav-icon-filled' }, icon(item.activeIcon, 20)),
+        badgeEl,
+      )
       const btn = el(
         'button',
         { attrs: { type: 'button', 'aria-label': item.label } },

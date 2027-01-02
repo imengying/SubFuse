@@ -98,7 +98,7 @@ export function renderLogin(api: ApiClient, opts: LoginOptions): HTMLElement {
       const label = next === 'dark' ? '切换到浅色主题' : '切换到深色主题'
       themeToggle.title = label
       themeToggle.setAttribute('aria-label', label)
-      themeToggle.replaceChildren(icon(next === 'dark' ? ICONS.sun : ICONS.moon, 16))
+      themeToggle.replaceChildren(icon(next === 'dark' ? ICONS.sun : ICONS.moon, 20))
       if (widget && siteKey) {
         const oldEl = widget.element
         widget.destroy()

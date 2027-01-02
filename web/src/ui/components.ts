@@ -31,7 +31,7 @@ export function button(options: ButtonOptions): HTMLButtonElement {
       disabled: options.disabled ?? false,
     },
   })
-  if (options.iconPath) node.append(icon(options.iconPath, options.size === 'sm' ? 14 : 16))
+  if (options.iconPath) node.append(icon(options.iconPath, !options.label ? 20 : options.size === 'sm' ? 16 : 18))
   if (options.label) node.append(el('span', { text: options.label }))
   if (options.onClick) {
     // 调用方自行控制 disabled；这里不自动改状态，避免与外部状态竞争
@@ -153,7 +153,7 @@ export function segmented<T extends string>(
 ): HTMLElement {
   const host = el('div', { class: 'segmented', attrs: { role: 'tablist', 'aria-label': ariaLabel } })
   for (const option of options) {
-    const check = el('span', { class: 'seg-check' }, icon(ICONS.check, 14))
+    const check = el('span', { class: 'seg-check' }, icon(ICONS.check, 16))
     const btn = el(
       'button',
       {
@@ -218,7 +218,7 @@ export function openDialog(options: DialogOptions): { close: () => void; dialog:
       attrs: { type: 'button', title: '关闭', 'aria-label': '关闭对话框' },
       on: { click: close },
     },
-    icon(ICONS.x, 16),
+    icon(ICONS.x, 20),
   )
   dialog.append(
     el('div', { class: 'dialog-head' }, el('h2', { class: 'dialog-title', text: options.title }), closeBtn),
