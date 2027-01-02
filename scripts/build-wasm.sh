@@ -2,7 +2,8 @@
 #
 # 构建 Rust WASM 内核 → worker/wasm/pkg
 # ============================================================================
-# 步骤：cargo build --release --target wasm32-unknown-unknown
+# 步骤：install-wasm-bindgen.sh
+#      → cargo build --release --target wasm32-unknown-unknown --locked
 #      → wasm-bindgen --target web（必须 web 目标，bundler 目标在 workerd 下不可用）
 #      → wasm-opt -Oz（如已安装）
 #
@@ -19,10 +20,8 @@ WASM_NAME="subfuse"
 
 log() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 
-if ! command -v wasm-bindgen >/dev/null 2>&1; then
-  echo "错误：未找到 wasm-bindgen CLI（cargo install wasm-bindgen-cli --version 0.2.131）" >&2
-  exit 1
-fi
+bash scripts/install-wasm-bindgen.sh
+export PATH="$ROOT/.tools/wasm-bindgen/bin:$PATH"
 
 log "cargo build --release --target wasm32-unknown-unknown"
 cargo build --release --target wasm32-unknown-unknown --locked
@@ -47,5 +46,7 @@ fi
 
 raw_bytes="$(wc -c < "$WASM_OUT" | tr -d ' ')"
 gz_bytes="$(gzip -9 -c "$WASM_OUT" | wc -c | tr -d ' ')"
-printf '\nWASM raw:  %s bytes (%.1f KiB)\n' "$raw_bytes" "$(echo "$raw_bytes/1024" | bc -l)"
-printf 'WASM gzip: %s bytes (%.1f KiB)\n' "$gz_bytes" "$(echo "$gz_bytes/1024" | bc -l)"
+raw_kib="$(awk "BEGIN { printf \"%.1f\", $raw_bytes/1024 }")"
+gz_kib="$(awk "BEGIN { printf \"%.1f\", $gz_bytes/1024 }")"
+printf '\nWASM raw:  %s bytes (%s KiB)\n' "$raw_bytes" "$raw_kib"
+printf 'WASM gzip: %s bytes (%s KiB)\n' "$gz_bytes" "$gz_kib"

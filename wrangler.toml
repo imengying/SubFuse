@@ -2,11 +2,14 @@
 #
 # SubFuse — Cloudflare Workers 配置
 # ============================================================================
-# 部署：bun run deploy（自动建库 + 应用迁移 + 发布）。
-# 运行时密钥在 Cloudflare 控制台 Settings → Variables and Secrets 配置：
-#   MASTER_KEY        openssl rand -hex 32
-#   ADMIN_USERNAME    登录用户名
-#   ADMIN_PASSWORD    登录密码
+# 部署方式：Cloudflare Dashboard 连接 GitHub，推送即自动发布。
+#   1. Workers & Pages → Create → Workers → Connect to Git
+#        Build command : bun run build
+#        Deploy command: bun run deploy      ← 自动建库 + 迁移 + 发布
+#   2. Settings → Variables and Secrets（Secret）
+#        MASTER_KEY       openssl rand -hex 32
+#        ADMIN_USERNAME   登录用户名
+#        ADMIN_PASSWORD   登录密码
 # ============================================================================
 
 name = "subfuse"
