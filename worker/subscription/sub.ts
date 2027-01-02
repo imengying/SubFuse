@@ -98,7 +98,6 @@ async function serveProfile(
       filtered: artifact.filtered,
       warnings: artifact.warnings,
       nodeCount: artifact.node_count,
-      groupCount: 0,
       etag: artifact.etag ?? `W/"${shortHash(artifact.content)}"`,
     }
   } else {
@@ -128,7 +127,7 @@ async function serveProfile(
   }
   if (!built.ok) return notFound()
   if (built.nodeCount === 0 || !built.content.trim()) {
-    return new Response('当前客户端没有兼容的节点，请更换目标格式或检查分组', {
+    return new Response('当前客户端没有兼容的节点，请更换目标格式或检查订阅节点', {
       status: 422,
       headers: { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' },
     })

@@ -77,49 +77,6 @@ function parseExpireDate(value: string): number | undefined {
   return normalizeExpire(Math.floor(ms / 1000))
 }
 
-export function serializeUserinfo(info: SubscriptionUserinfo): string | null {
-  const parts: string[] = []
-  if (info.upload !== undefined) parts.push(`upload=${info.upload}`)
-  if (info.download !== undefined) parts.push(`download=${info.download}`)
-  if (info.total !== undefined) parts.push(`total=${info.total}`)
-  if (info.expire !== undefined) parts.push(`expire=${info.expire}`)
-  return parts.length > 0 ? parts.join('; ') : null
-}
-
-export function aggregateUserinfo(list: SubscriptionUserinfo[]): SubscriptionUserinfo {
-  let upload = 0
-  let download = 0
-  let total = 0
-  let expire = 0
-  let hasUpload = false
-  let hasTotal = false
-  let hasExpire = false
-  for (const info of list) {
-    if (info.upload !== undefined) {
-      upload += info.upload
-      hasUpload = true
-    }
-    if (info.download !== undefined) {
-      download += info.download
-      hasUpload = true
-    }
-    if (info.total !== undefined) {
-      total += info.total
-      hasTotal = true
-    }
-    if (info.expire !== undefined) {
-      expire = Math.max(expire, info.expire)
-      hasExpire = true
-    }
-  }
-  return {
-    upload: hasUpload ? upload : undefined,
-    download: hasUpload ? download : undefined,
-    total: hasTotal ? total : undefined,
-    expire: hasExpire ? expire : undefined,
-  }
-}
-
 function normalizeFileNameBase(name: string): string {
   return (
     String(name || 'config')
@@ -156,7 +113,6 @@ export interface ResponseHeaderOptions {
   fileName?: string
   fileNameSuffix?: string
   updateIntervalSeconds?: number | null
-  userinfo?: SubscriptionUserinfo | null
   cacheControl?: string
   etag?: string | null
 }
@@ -173,10 +129,6 @@ export function buildSubscriptionHeaders(options: ResponseHeaderOptions): Header
   }
   if (options.fileName) {
     headers.set('profile-title', encodeProfileTitle(options.fileName))
-  }
-  if (options.userinfo) {
-    const serialized = serializeUserinfo(options.userinfo)
-    if (serialized) headers.set('subscription-userinfo', serialized)
   }
   if (options.etag) headers.set('etag', options.etag)
   return headers

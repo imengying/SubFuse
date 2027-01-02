@@ -432,7 +432,6 @@ mod tests {
                 position: 0,
                 name_override: None,
             }],
-            groups: vec![],
         };
         plan(&req)
     }

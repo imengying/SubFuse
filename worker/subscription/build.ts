@@ -8,7 +8,7 @@ import {
   listSources,
   type ProfileBundle,
 } from '../db'
-import { wasmPlanProfile, wasmRenderProfile, type PlanResponse } from '../wasm/glue'
+import { wasmRenderProfile } from '../wasm/glue'
 import { chunked, placeholders } from '../sql'
 import { createHash } from '../hash'
 
@@ -19,20 +19,11 @@ export interface BuildResult {
   filtered: { node_key: string; name: string; protocol: string; reason: string }[]
   warnings: string[]
   nodeCount: number
-  groupCount: number
   etag: string
-  plan?: PlanResponse
 }
 
 export interface BuildFail {
   ok: false
-}
-
-export interface ResolvedGroupInput {
-  id: number
-  name: string
-  position: number
-  members: string[]
 }
 
 /** 渲染格式版本：渲染输出结构变化时递增，自动淘汰旧缓存产物 */
@@ -93,7 +84,6 @@ export interface PreparedPlan {
   profile: { name: string; target: string }
   nodes: { node_key: string; ir: Record<string, unknown>; source_name: string; source_id: number }[]
   selections: { node_key: string; position: number; name_override: string | null }[]
-  groups: ResolvedGroupInput[]
 }
 
 /**
@@ -125,7 +115,7 @@ export async function prepareProfilePlan(
     selections.push({ node_key: m.node_key, position: selections.length, name_override: m.name_override })
   }
   if (!selections.length) return null
-  return { profile: { name: profileName, target }, nodes, selections, groups: [] }
+  return { profile: { name: profileName, target }, nodes, selections }
 }
 
 /** 执行一次完整渲染（含解密与 WASM 渲染）。 */
@@ -134,7 +124,6 @@ export async function buildRender(
   masterKey: MasterKey,
   bundle: Pick<ProfileBundle, 'id' | 'name'>,
   target: string,
-  opts: { includePlan?: boolean } = {},
 ): Promise<BuildResult | BuildFail> {
   const plan = await prepareProfilePlan(env, masterKey, bundle.id, bundle.name, target)
   if (!plan) return { ok: false }
@@ -149,8 +138,6 @@ export async function buildRender(
     filtered: rendered.filtered,
     warnings: rendered.warnings,
     nodeCount: rendered.stats.nodes,
-    groupCount: rendered.stats.groups,
     etag: `W/"${createHash(rendered.content)}"`,
-    ...(opts.includePlan ? { plan: wasmPlanProfile(plan) } : {}),
   }
 }

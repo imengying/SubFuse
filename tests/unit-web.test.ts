@@ -121,7 +121,7 @@ describe('样式约束（回归护栏）', () => {
 })
 
 describe('首屏主题脚本', () => {
-  test('index.html 内联脚本与 theme.ts 的 THEME_INIT_SCRIPT 键名一致', () => {
+  test('index.html 内联脚本与主题键名、色板一致', () => {
     expect(indexHtml).toContain("localStorage.getItem('subfuse-theme')")
     expect(indexHtml).toContain("data-theme")
     expect(indexHtml).toContain("(prefers-color-scheme: light)")

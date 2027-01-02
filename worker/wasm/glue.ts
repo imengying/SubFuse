@@ -3,7 +3,7 @@
  */
 import type { ParsedNodeFromWasm } from '../db'
 import wasmModule from './pkg/subfuse_bg.wasm'
-import { initSync, parse_sources, plan_profile, render_profile, edit_node } from './pkg/subfuse.js'
+import { initSync, parse_sources, render_profile, edit_node } from './pkg/subfuse.js'
 
 let initialized = false
 
@@ -30,19 +30,11 @@ export interface ParseSourcesResponse {
   }[]
 }
 
-export interface PlanResponse {
-  ok: boolean
-  nodes: { node_key: string; name: string; ir: unknown }[]
-  groups: { name: string; proxies: string[]; fallback_used: boolean }[]
-  filtered: { node_key: string; name: string; protocol: string; reason: string }[]
-  warnings: string[]
-}
-
 export interface RenderResponse {
   ok: boolean
   content_type: string
   content: string
-  stats: { nodes: number; groups: number }
+  stats: { nodes: number }
   filtered: { node_key: string; name: string; protocol: string; reason: string }[]
   warnings: string[]
 }
@@ -55,10 +47,6 @@ function call<T>(fn: (req: string) => string, payload: unknown): T {
 
 export function wasmParseSources(payload: unknown): ParseSourcesResponse {
   return call(parse_sources, payload)
-}
-
-export function wasmPlanProfile(payload: unknown): PlanResponse {
-  return call(plan_profile, payload)
 }
 
 export function wasmRenderProfile(payload: unknown): RenderResponse {

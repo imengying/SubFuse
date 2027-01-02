@@ -32,7 +32,6 @@ pub fn render(req: RenderRequest) -> RenderResponse {
         content,
         stats: RenderStats {
             nodes: resolved.nodes.len() as u32,
-            groups: resolved.groups.len() as u32,
         },
         filtered: resolved.filtered,
         warnings: resolved.warnings,
@@ -72,9 +71,7 @@ mod tests {
                     position: 0,
                     name_override: None,
                 }],
-                groups: vec![],
             },
-            variant: None,
         }
     }
 

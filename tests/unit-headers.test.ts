@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { parseUserinfo, serializeUserinfo, aggregateUserinfo, buildSubscriptionHeaders } from '../worker/subscription/headers'
+import { parseUserinfo, buildSubscriptionHeaders } from '../worker/subscription/headers'
 import { detectTargetFromUa, isBrowserUa } from '../worker/subscription/ua'
 import {
   buildImportDeepLink,
@@ -43,30 +43,16 @@ describe('subscription headers', () => {
     expect(zeroExpire).toEqual({ upload: 0, download: 0, total: 500, expire: 0 })
   })
 
-  test('serializes and aggregates', () => {
-    expect(serializeUserinfo({ upload: 1, total: 10 })).toBe('upload=1; total=10')
-    const agg = aggregateUserinfo([
-      { upload: 1, download: 2, total: 10, expire: 100 },
-      { upload: 3, download: 4, total: 20, expire: 200 },
-    ])
-    expect(agg.upload).toBe(4)
-    expect(agg.download).toBe(6)
-    expect(agg.total).toBe(30)
-    expect(agg.expire).toBe(200)
-  })
-
   test('builds standard subscription headers', () => {
     const h = buildSubscriptionHeaders({
       contentType: 'text/yaml; charset=utf-8',
       fileName: '我的订阅',
       updateIntervalSeconds: 6 * 3600,
-      userinfo: { total: 100 },
       etag: 'W/"abc"',
     })
     expect(h.get('content-type')).toBe('text/yaml; charset=utf-8')
     expect(h.get('profile-update-interval')).toBe('6')
     expect(h.get('profile-title')).toStartWith('base64:')
-    expect(h.get('subscription-userinfo')).toBe('total=100')
     expect(h.get('x-robots-tag')).toBe('noindex')
     expect(h.get('etag')).toBe('W/"abc"')
     expect(h.get('content-disposition')).toContain("filename*=UTF-8''")

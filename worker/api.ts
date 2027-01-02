@@ -230,7 +230,7 @@ async function presentSources(
           url = null
         }
       }
-      return { ...rest, url, has_url: Boolean(url_enc) }
+      return { ...rest, url }
     }),
   )
 }
@@ -587,14 +587,13 @@ async function previewProfile(request: Request, env: Env, path: string): Promise
   const masterKey = requireMasterKey(env)
   const target = body.target ?? DEFAULT_SUBSCRIPTION_TARGET
 
-  const built = await buildRender(env, masterKey, { id: profile.id, name: profile.name }, target, { includePlan: true })
+  const built = await buildRender(env, masterKey, { id: profile.id, name: profile.name }, target)
   if (!built.ok) {
     // 暂无可用节点时也通过 WASM 返回合法空配置，便于预览页展示结构与提示
     const emptyPlan = {
       profile: { name: profile.name, target },
       nodes: [],
       selections: [],
-      groups: [],
     }
     const rendered = wasmRenderProfile({ plan: emptyPlan })
     return json({
@@ -604,16 +603,14 @@ async function previewProfile(request: Request, env: Env, path: string): Promise
       stats: rendered.stats,
       filtered: rendered.filtered,
       warnings: ['当前订阅尚未选择可用节点'],
-      plan: { ok: true, nodes: [], groups: [], filtered: [], warnings: [] },
     })
   }
   return json({
     ok: true,
     content_type: built.contentType,
     content: built.content,
-    stats: { nodes: built.nodeCount, groups: built.groupCount },
+    stats: { nodes: built.nodeCount },
     filtered: built.filtered,
     warnings: built.warnings,
-    plan: built.plan,
   })
 }

@@ -60,14 +60,7 @@ fn bench_500_parse_and_render() {
             },
             nodes,
             selections,
-            groups: vec![GroupSpec {
-                id: 1,
-                name: "默认分组".into(),
-                position: 0,
-                members: result.nodes.iter().map(|p| p.node_key.clone()).collect(),
-            }],
         },
-        variant: None,
     };
     let t1 = Instant::now();
     let rendered = subfuse::render::render(req);

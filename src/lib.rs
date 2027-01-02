@@ -1,4 +1,4 @@
-//! JS ↔ WASM 边界：4 个导出（parse_sources / plan_profile / render_profile / edit_node）。
+//! JS ↔ WASM 边界：3 个导出（parse_sources / render_profile / edit_node）。
 
 pub mod capability;
 pub mod edit;
@@ -27,17 +27,6 @@ pub fn parse_sources(req: &str) -> String {
         Err(e) => return error_json("bad_request", &format!("请求 JSON 无效: {e}")),
     };
     let response = crate::parse::parse_sources_request(request);
-    serde_json::to_string(&response).unwrap_or_else(|e| error_json("serialize_failed", &e.to_string()))
-}
-
-/// Profile 预览：合并、消歧、能力过滤、节点分组求解（不含渲染正文）。
-#[wasm_bindgen]
-pub fn plan_profile(req: &str) -> String {
-    let request: crate::resolve::PlanRequest = match serde_json::from_str(req) {
-        Ok(r) => r,
-        Err(e) => return error_json("bad_request", &format!("请求 JSON 无效: {e}")),
-    };
-    let response = crate::resolve::plan(&request);
     serde_json::to_string(&response).unwrap_or_else(|e| error_json("serialize_failed", &e.to_string()))
 }
 
@@ -102,8 +91,7 @@ mod tests {
                         "tls": {"enabled": true}
                     }
                 }],
-                "selections": [{"node_key": "k1", "position": 0}],
-                "groups": []
+                "selections": [{"node_key": "k1", "position": 0}]
             }
         });
         let out = render_profile(&req.to_string());
@@ -151,7 +139,7 @@ mod tests {
 
     #[test]
     fn bad_json_returns_structured_error() {
-        let out = plan_profile("{not json");
+        let out = render_profile("{not json");
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["ok"], false);
         assert_eq!(v["error"]["code"], "bad_request");

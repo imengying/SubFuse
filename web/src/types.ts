@@ -21,7 +21,6 @@ export interface SourceRow {
   created_at: number
   updated_at: number
   url?: string | null
-  has_url?: boolean
 }
 
 export interface NodeItem {
@@ -83,7 +82,7 @@ export interface PreviewResult {
   ok: boolean
   content_type: string
   content: string
-  stats: { nodes: number; groups: number }
+  stats: { nodes: number }
   filtered: { node_key: string; name: string; protocol: string; reason: string }[]
   warnings: string[]
 }

@@ -576,7 +576,6 @@ mod tests {
                 position: 0,
                 name_override: None,
             }],
-            groups: vec![],
         };
         do_plan(&req)
     }
@@ -721,7 +720,6 @@ mod tests {
                 Selection { node_key: "k1".into(), position: 0, name_override: None },
                 Selection { node_key: "k2".into(), position: 1, name_override: None },
             ],
-            groups: vec![],
         };
         let p = do_plan(&req);
         let yaml = render_mihomo(&p, "多节点");
@@ -771,7 +769,6 @@ mod tests {
                 position: 0,
                 name_override: None,
             }],
-            groups: vec![],
         };
         let p = do_plan(&req);
         let yaml = render_mihomo(&p, "ts");

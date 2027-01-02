@@ -388,7 +388,7 @@ describe('SubFuse Worker 集成链路', () => {
     await back.arrayBuffer()
   })
 
-  test('预览渲染返回 plan 与正文', async () => {
+  test('预览渲染返回完整配置正文', async () => {
     const res = await call(`/api/profiles/${profileId}/preview`, {
       method: 'POST',
       body: JSON.stringify({ target: 'mihomo' }),
@@ -493,7 +493,6 @@ describe('SubFuse Worker 集成链路', () => {
     expect(row?.last_success_at).toBeGreaterThan(0)
     expect(row?.url_enc).toBeUndefined()
     expect(row?.url).toBe(remoteUrl)
-    expect(row?.has_url).toBe(true)
     const stateRes = await json(await call('/api/state'))
     const stateRow = (stateRes.sources as Json[]).find((s) => s.id === remoteId)
     expect(stateRow?.url).toBe(remoteUrl)
