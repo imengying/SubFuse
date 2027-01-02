@@ -52,6 +52,7 @@ const PROTOCOL_TONES: Record<string, string> = {
   vless: 'emerald',
   trojan: 'red',
   anytls: 'teal',
+  tsubasa: 'violet',
   hysteria2: 'orange',
   hy2: 'orange',
   tuic: 'cyan',
@@ -67,7 +68,7 @@ const PROTOCOL_TONES: Record<string, string> = {
  * 可选协议列表。必须与 Rust 的 `KNOWN_PROTOCOLS`（src/ir.rs）保持一致 ——
  * 由 tests/unit-protocols.test.ts 校验，改一边不改另一边会红。
  */
-export const PROTOCOLS = ['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'tuic', 'anytls', 'wireguard', 'socks5', 'http'] as const
+export const PROTOCOLS = ['vless', 'vmess', 'trojan', 'ss', 'hysteria2', 'tuic', 'anytls', 'tsubasa', 'wireguard', 'socks5', 'http'] as const
 
 export function protocolClass(protocol: string | undefined): string {
   const key = (protocol ?? '').trim().toLowerCase()

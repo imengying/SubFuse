@@ -120,7 +120,7 @@ export function renderDashboard(
       el(
         'div',
         { class: 'hero-info' },
-        el('div', { class: 'row-wrap' }, healthPill, el('span', { class: 'muted-45 text-xs', text: state.appName || 'SubFuse' })),
+        el('div', { class: 'row-wrap' }, healthPill),
         el('h1', { class: 'hero-heading', text: heroTitle }),
         heroMeta,
       ),

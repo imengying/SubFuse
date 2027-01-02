@@ -94,12 +94,104 @@ impl Tls {
     }
 }
 
+/// Tsubasa v2 协议参数（对齐 MetaCubeX/mihomo `TsubasaOption`）。
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TsubasaOpts {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub servers: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paths: Option<u16>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub keepalive: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hop: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub obfs: Option<bool>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub obfs_prefix: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub autotune: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub look: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub look_name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hello: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub renew_flows: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rests: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fec: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fec_gen: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fec_min: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fec_max: Option<u32>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub fec_flush: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub fec_adapt: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub fec_target: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harq: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cc: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pmtu: Option<bool>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub window: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub policy: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub conn_window: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub stream_window: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub stream_send_buffer: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub max_rate: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tail_repair: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reorder: Option<bool>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub reorder_hold: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reorder_depth: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calibrate: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub calibrate_sizes: Vec<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calibrate_min: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calibrate_max: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calibrate_repeat: Option<u16>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub calibrate_timeout: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub calibrate_interval: String,
+}
+
+impl TsubasaOpts {
+    pub fn is_empty(&self) -> bool {
+        self == &TsubasaOpts::default()
+    }
+}
+
 /// 规范化节点中间表示（所有解析器与渲染器共享）。
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct NodeIR {
     pub name: String,
-    /// vless | vmess | trojan | ss | hysteria2 | tuic | anytls | wireguard | socks5 | http
+    /// vless | vmess | trojan | ss | hysteria2 | tuic | anytls | tsubasa | wireguard | socks5 | http
     pub protocol: String,
     pub server: String,
     pub port: u16,
@@ -182,6 +274,10 @@ pub struct NodeIR {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dns: Vec<String>,
 
+    // tsubasa
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tsubasa: Option<TsubasaOpts>,
+
     // 通用
     #[serde(skip_serializing_if = "Option::is_none")]
     pub udp: Option<bool>,
@@ -197,7 +293,7 @@ impl NodeIR {
         match self.protocol.as_str() {
             "vless" | "vmess" | "tuic" if self.uuid.is_empty() => Some("UUID"),
             "ss" if self.cipher.is_empty() => Some("加密方式"),
-            "ss" | "trojan" | "hysteria2" | "anytls" | "tuic" if self.password.is_empty() => Some("密码"),
+            "ss" | "trojan" | "hysteria2" | "anytls" | "tuic" | "tsubasa" if self.password.is_empty() => Some("密码"),
             "wireguard" if self.private_key.is_empty() => Some("私钥"),
             "wireguard" if self.public_key.is_empty() => Some("公钥"),
             "wireguard" if self.local_address_v4.is_empty() && self.local_address_v6.is_empty() => Some("本地地址"),
@@ -214,6 +310,7 @@ pub const KNOWN_PROTOCOLS: &[&str] = &[
     "hysteria2",
     "tuic",
     "anytls",
+    "tsubasa",
     "wireguard",
     "socks5",
     "http",

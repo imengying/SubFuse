@@ -539,6 +539,7 @@ pub fn node_from_yaml(v: &YamlValue) -> Result<NodeIR, String> {
         "hysteria2" | "hy2" => "hysteria2",
         "tuic" => "tuic",
         "anytls" => "anytls",
+        "tsubasa" => "tsubasa",
         "wireguard" => "wireguard",
         "socks5" | "socks" => "socks5",
         "http" | "https" => "http",
@@ -549,7 +550,17 @@ pub fn node_from_yaml(v: &YamlValue) -> Result<NodeIR, String> {
     if server.trim().is_empty() {
         return Err("server 为空".into());
     }
-    let port_raw = yaml_i64(v, "port").ok_or_else(|| "缺少 port".to_string())?;
+    let port_raw = match yaml_i64(v, "port") {
+        Some(p) => p,
+        None if protocol == "tsubasa" => {
+            let ports = yaml_str(v, "ports").ok_or_else(|| "缺少 port".to_string())?;
+            ports
+                .split([',', '/', '-'])
+                .find_map(|part| part.trim().parse::<i64>().ok().filter(|&x| (1..=65535).contains(&x)))
+                .ok_or_else(|| format!("端口无效: {ports}"))?
+        }
+        None => return Err("缺少 port".to_string()),
+    };
     if !(1..=65535).contains(&port_raw) {
         return Err(format!("端口无效: {port_raw}"));
     }
@@ -629,6 +640,66 @@ pub fn node_from_yaml(v: &YamlValue) -> Result<NodeIR, String> {
             }
             if let Some(x) = yaml_i64(v, "min-idle-session") {
                 n.min_idle_session = Some(x.max(0) as u32);
+            }
+        }
+        "tsubasa" => {
+            n.password = yaml_str(v, "password").ok_or_else(|| "tsubasa 缺少 password".to_string())?;
+            n.ports = yaml_str(v, "ports").unwrap_or_default();
+            n.mtu = yaml_i64(v, "mtu").filter(|&x| (1..=65535).contains(&x)).map(|x| x as u16);
+            let mut opts = crate::ir::TsubasaOpts::default();
+            if let Some(servers) = v.get("servers") {
+                opts.servers = servers.to_string_list();
+            }
+            if let Some(also) = v.get("also") {
+                opts.also = also.to_string_list();
+            }
+            opts.paths = yaml_i64(v, "paths").filter(|&x| (1..=65535).contains(&x)).map(|x| x as u16);
+            opts.keepalive = yaml_str(v, "keepalive").unwrap_or_default();
+            opts.hop = yaml_str(v, "hop").unwrap_or_default();
+            opts.obfs = yaml_bool(v, "obfs");
+            opts.obfs_prefix = yaml_str(v, "obfs-prefix").unwrap_or_default();
+            opts.autotune = yaml_str(v, "autotune").unwrap_or_default();
+            opts.look = yaml_str(v, "look").unwrap_or_default();
+            opts.look_name = yaml_str(v, "look-name").unwrap_or_default();
+            opts.hello = yaml_str(v, "hello").unwrap_or_default();
+            opts.renew_flows = yaml_bool(v, "renew-flows");
+            opts.rests = yaml_bool(v, "rests");
+            opts.fec = yaml_bool(v, "fec");
+            opts.fec_gen = yaml_i64(v, "fec-gen").filter(|&x| x >= 0).map(|x| x as u32);
+            opts.fec_min = yaml_i64(v, "fec-min").filter(|&x| x >= 0).map(|x| x as u32);
+            opts.fec_max = yaml_i64(v, "fec-max").filter(|&x| x >= 0).map(|x| x as u32);
+            opts.fec_flush = yaml_str(v, "fec-flush").unwrap_or_default();
+            opts.fec_adapt = yaml_str(v, "fec-adapt").unwrap_or_default();
+            opts.fec_target = yaml_str(v, "fec-target").unwrap_or_default();
+            opts.harq = yaml_bool(v, "harq");
+            opts.cc = yaml_bool(v, "cc");
+            opts.pmtu = yaml_bool(v, "pmtu");
+            opts.window = yaml_str(v, "window").unwrap_or_default();
+            opts.policy = yaml_str(v, "policy").unwrap_or_default();
+            opts.conn_window = yaml_str(v, "conn-window").unwrap_or_default();
+            opts.stream_window = yaml_str(v, "stream-window").unwrap_or_default();
+            opts.stream_send_buffer = yaml_str(v, "stream-send-buffer").unwrap_or_default();
+            opts.max_rate = yaml_str(v, "max-rate").unwrap_or_default();
+            opts.tail_repair = yaml_bool(v, "tail-repair");
+            opts.reorder = yaml_bool(v, "reorder");
+            opts.reorder_hold = yaml_str(v, "reorder-hold").unwrap_or_default();
+            opts.reorder_depth = yaml_i64(v, "reorder-depth").filter(|&x| x >= 0).map(|x| x as u32);
+            opts.calibrate = yaml_bool(v, "calibrate");
+            if let Some(sizes) = v.get("calibrate-sizes").and_then(|x| x.as_seq()) {
+                opts.calibrate_sizes = sizes
+                    .iter()
+                    .filter_map(|x| x.as_i64())
+                    .filter(|&x| (1..=65535).contains(&x))
+                    .map(|x| x as u16)
+                    .collect();
+            }
+            opts.calibrate_min = yaml_i64(v, "calibrate-min").filter(|&x| (1..=65535).contains(&x)).map(|x| x as u16);
+            opts.calibrate_max = yaml_i64(v, "calibrate-max").filter(|&x| (1..=65535).contains(&x)).map(|x| x as u16);
+            opts.calibrate_repeat = yaml_i64(v, "calibrate-repeat").filter(|&x| (1..=65535).contains(&x)).map(|x| x as u16);
+            opts.calibrate_timeout = yaml_str(v, "calibrate-timeout").unwrap_or_default();
+            opts.calibrate_interval = yaml_str(v, "calibrate-interval").unwrap_or_default();
+            if !opts.is_empty() {
+                n.tsubasa = Some(opts);
             }
         }
         "wireguard" => {

@@ -65,6 +65,7 @@ pub fn has_uri_scheme(text: &str) -> bool {
         "hy2://",
         "tuic://",
         "anytls://",
+        "tsubasa://",
         "socks5://",
         "http://",
         "https://",

@@ -251,6 +251,7 @@ pub fn parse_uri(line: &str) -> Result<NodeIR, String> {
         "hysteria2" | "hy2" => parse_hysteria2(rest),
         "tuic" => parse_tuic(rest),
         "anytls" => parse_anytls(rest),
+        "tsubasa" => parse_tsubasa(rest),
         "socks5" | "socks" => parse_socks(rest, false),
         "http" | "https" => parse_http(rest, scheme == "https"),
         other => Err(format!("不支持的协议: {other}")),
@@ -330,6 +331,96 @@ fn parse_anytls(rest: &str) -> Result<NodeIR, String> {
     };
     n.tls.enabled = true;
     apply_tls(&mut n.tls, &params);
+    Ok(n)
+}
+
+fn parse_tsubasa(rest: &str) -> Result<NodeIR, String> {
+    let (body, name) = split_fragment(rest);
+    let (body, params) = split_query(body);
+    let auth = parse_authority(body)?;
+    let password = percent_decode(&auth.userinfo);
+    if password.is_empty() {
+        return Err("tsubasa 缺少密码".into());
+    }
+    if q(&params, &["via"]).is_some() {
+        return Err("tsubasa 暂不支持 via 中转参数".into());
+    }
+
+    let mut look = q(&params, &["look"]).unwrap_or("").to_lowercase();
+    match q(&params, &["transport"]).unwrap_or("").to_lowercase().as_str() {
+        "" | "udp" | "faketcp-auto" => {}
+        "tcp" => {
+            if look == "tls" {
+                look = "quic".into();
+            }
+        }
+        other => return Err(format!("tsubasa 不支持的 transport: {other}")),
+    }
+
+    let mut opts = crate::ir::TsubasaOpts::default();
+    match q(&params, &["obfs"]).unwrap_or("").to_lowercase().as_str() {
+        "" | "none" | "false" | "0" => {}
+        "tls" | "true" | "1" => {
+            if !look.is_empty() {
+                return Err("tsubasa 的 obfs 与 look 不能同时启用".into());
+            }
+            opts.obfs = Some(true);
+        }
+        other => return Err(format!("tsubasa 不支持的 obfs: {other}")),
+    }
+    if !look.is_empty() {
+        if look != "quic" {
+            return Err(format!("tsubasa 不支持的 look: {look}"));
+        }
+        opts.look = look;
+        if let Some(sni) = q(&params, &["sni", "look-name", "look_name"]) {
+            opts.look_name = sni.to_string();
+        }
+        if let Some(hello) = q(&params, &["hello"])
+            && hello.eq_ignore_ascii_case("browser")
+        {
+            opts.hello = "browser".into();
+        }
+    }
+    if let Some(also) = q(&params, &["also"]) {
+        opts.also = also
+            .split(',')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect();
+    }
+    if let Some(paths) = q(&params, &["paths"])
+        && let Ok(v) = paths.trim().parse::<u16>()
+        && v > 0
+    {
+        opts.paths = Some(v);
+    }
+    if let Some(fec) = q(&params, &["fec"]) {
+        opts.fec = Some(is_true(Some(fec)));
+    }
+
+    let mut n = NodeIR {
+        name: if name.is_empty() { auth.host.clone() } else { name },
+        protocol: "tsubasa".into(),
+        server: auth.host,
+        port: auth.port,
+        password,
+        udp: Some(true),
+        ..Default::default()
+    };
+    if let Some(ports) = q(&params, &["ports"]) {
+        n.ports = ports.to_string();
+    }
+    if let Some(mtu) = q(&params, &["mtu"])
+        && let Ok(v) = mtu.trim().parse::<u16>()
+        && v > 0
+    {
+        n.mtu = Some(v);
+    }
+    if !opts.is_empty() {
+        n.tsubasa = Some(opts);
+    }
     Ok(n)
 }
 
@@ -869,6 +960,30 @@ mod tests {
         let n = parse_uri("anytls://pw@example.com:443?sni=example.com#A").unwrap();
         assert_eq!(n.protocol, "anytls");
         assert!(n.tls.enabled);
+    }
+
+    #[test]
+    fn tsubasa_links_parse_look_obfs_ports_and_also() {
+        let n = parse_uri(
+            "tsubasa://secret@node.example.com:15300?look=quic&sni=www.cloudflare.com&hello=browser&ports=443,8443-8445&also=2001:db8::1,192.0.2.10:15301#JP-Tsubasa",
+        )
+        .unwrap();
+        assert_eq!(n.protocol, "tsubasa");
+        assert_eq!(n.password, "secret");
+        assert_eq!(n.port, 15300);
+        assert_eq!(n.ports, "443,8443-8445");
+        assert_eq!(n.udp, Some(true));
+        let ts = n.tsubasa.as_ref().unwrap();
+        assert_eq!(ts.look, "quic");
+        assert_eq!(ts.look_name, "www.cloudflare.com");
+        assert_eq!(ts.hello, "browser");
+        assert_eq!(ts.also, vec!["2001:db8::1", "192.0.2.10:15301"]);
+
+        let obfs = parse_uri("tsubasa://pw@node.example.com:15300?obfs=tls#Obfs").unwrap();
+        assert_eq!(obfs.tsubasa.as_ref().unwrap().obfs, Some(true));
+
+        assert!(parse_uri("tsubasa://pw@node.example.com:15300?obfs=tls&look=quic#Bad").is_err());
+        assert!(parse_uri("tsubasa://pw@node.example.com:15300?via=relay#Bad").is_err());
     }
 
     #[test]

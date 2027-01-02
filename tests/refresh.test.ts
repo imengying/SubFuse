@@ -235,6 +235,22 @@ test('Surge 支持 VLESS REALITY+Vision；目标格式过滤掉所有节点时�
   expect(qxText).toContain('reality-base64-pubkey=PUBKEY')
   expect((await pAny.sub('quanx')).status).toBe(422)
   expect((await pAny.preview('quanx')).filtered).toHaveLength(1)
+
+  const tsSrc = await source('tsubasa://ts-pass@ts.example.com:15300?look=quic&sni=www.cloudflare.com&hello=browser&ports=443,8443-8445#TsubasaNode')
+  const pTs = await bind([tsSrc.key])
+  const mihomoTs = await pTs.sub('mihomo')
+  expect(mihomoTs.status).toBe(200)
+  const tsYaml = await mihomoTs.text()
+  expect(tsYaml).toContain('type: tsubasa')
+  expect(tsYaml).toContain('password: ts-pass')
+  expect(tsYaml).toContain('ports: "443,8443-8445"')
+  expect(tsYaml).toContain('look: quic')
+  expect(tsYaml).toContain('look-name: www.cloudflare.com')
+  expect(tsYaml).toContain('hello: browser')
+  for (const unsupported of ['singbox', 'v2ray', 'surge', 'loon', 'quanx']) {
+    expect((await pTs.sub(unsupported)).status).toBe(422)
+    expect((await pTs.preview(unsupported)).filtered).toHaveLength(1)
+  }
 })
 
 test('批量停用可逆，恢复后仍保留组内设置', async () => {

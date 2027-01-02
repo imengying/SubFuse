@@ -36,6 +36,9 @@ pub struct NodeEditPatch {
     pub encryption: Option<String>,
     pub obfs: Option<String>,
     pub obfs_password: Option<String>,
+    pub ports: Option<String>,
+    pub look: Option<String>,
+    pub look_name: Option<String>,
     pub plugin: Option<String>,
 
     // ---- TLS ----
@@ -129,13 +132,14 @@ fn apply(ir: &mut NodeIR, patch: &NodeEditPatch) -> Result<(), String> {
         }
         if ir.protocol != protocol {
             // 仅保留通用设置，避免把旧协议的凭据和专用参数带入新协议。
+            let keep_tls_transport = protocol != "tsubasa";
             *ir = NodeIR {
                 protocol,
                 name: ir.name.clone(),
                 server: ir.server.clone(),
                 port: ir.port,
-                tls: ir.tls.clone(),
-                transport: ir.transport.clone(),
+                tls: if keep_tls_transport { ir.tls.clone() } else { Default::default() },
+                transport: if keep_tls_transport { ir.transport.clone() } else { Default::default() },
                 udp: ir.udp,
                 tfo: ir.tfo,
                 ..Default::default()
@@ -195,6 +199,26 @@ fn apply(ir: &mut NodeIR, patch: &NodeEditPatch) -> Result<(), String> {
     }
     if let Some(obfs_password) = &patch.obfs_password {
         ir.obfs_password = clean(obfs_password);
+    }
+    if let Some(ports) = &patch.ports {
+        ir.ports = clean(ports);
+    }
+    if ir.protocol == "tsubasa" && (patch.look.is_some() || patch.look_name.is_some()) {
+        let mut ts = ir.tsubasa.clone().unwrap_or_default();
+        if let Some(look) = &patch.look {
+            let v = clean(look).to_lowercase();
+            if !v.is_empty() && v != "quic" {
+                return Err("tsubasa 的 look 仅支持 quic 或留空".into());
+            }
+            ts.look = v;
+            if !ts.look.is_empty() {
+                ts.obfs = None;
+            }
+        }
+        if let Some(look_name) = &patch.look_name {
+            ts.look_name = clean(look_name);
+        }
+        ir.tsubasa = if ts.is_empty() { None } else { Some(ts) };
     }
     if let Some(plugin) = &patch.plugin {
         ir.plugin = clean(plugin);

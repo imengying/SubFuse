@@ -5,7 +5,7 @@ use crate::util::sha256_hex;
 pub fn credential_source(n: &NodeIR) -> String {
     match n.protocol.as_str() {
         "vless" | "vmess" => n.uuid.clone(),
-        "trojan" | "hysteria2" | "anytls" => n.password.clone(),
+        "trojan" | "hysteria2" | "anytls" | "tsubasa" => n.password.clone(),
         "ss" => format!("{}:{}", n.cipher, n.password),
         "tuic" => format!("{}:{}", n.uuid, n.password),
         "wireguard" => n.private_key.clone(),
@@ -54,6 +54,16 @@ fn transport_identity_source(t: &Transport, n: &NodeIR) -> String {
     }
     if !n.tls.fingerprint.is_empty() {
         parts.push(format!("fp={}", n.tls.fingerprint));
+    }
+    if n.protocol == "tsubasa"
+        && let Some(ts) = &n.tsubasa
+    {
+        if !ts.look.is_empty() {
+            parts.push(format!("look={}", ts.look));
+        }
+        if ts.obfs == Some(true) {
+            parts.push("obfs=true".into());
+        }
     }
     parts.join("|")
 }

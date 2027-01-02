@@ -18,7 +18,8 @@ export interface EditNodeResult {
 
 const credentialLabels = {
   username: '用户名', password: '密码', uuid: 'UUID', cipher: '加密方式', flow: 'Flow',
-  obfs: '混淆方式', obfs_password: '混淆密码', private_key: '私钥', public_key: '公钥',
+  obfs: '混淆方式', obfs_password: '混淆密码', ports: '多端口', look: '外观伪装', look_name: '伪装域名',
+  private_key: '私钥', public_key: '公钥',
   preshared_key: '预共享密钥', local_address_v4: '本地 IPv4', local_address_v6: '本地 IPv6',
 }
 type Credential = keyof typeof credentialLabels
@@ -26,6 +27,7 @@ const credentials: Record<typeof PROTOCOLS[number], Credential[]> = {
   vless: ['uuid', 'flow'], vmess: ['uuid', 'cipher'], trojan: ['password'],
   ss: ['cipher', 'password'], hysteria2: ['password', 'obfs', 'obfs_password'],
   tuic: ['uuid', 'password'], anytls: ['password'],
+  tsubasa: ['password', 'ports', 'look', 'look_name'],
   socks5: ['username', 'password'], http: ['username', 'password'],
   wireguard: ['private_key', 'public_key', 'preshared_key', 'local_address_v4', 'local_address_v6'],
 }
@@ -54,7 +56,11 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
   const ir = node.ir as Record<string, unknown>
   const tls = (ir.tls as Record<string, unknown> | undefined) ?? {}
   const transport = (ir.transport as Record<string, unknown> | undefined) ?? {}
-  const irString = (key: string): string => (typeof ir[key] === 'string' ? (ir[key] as string) : '')
+  const tsubasa = (ir.tsubasa as Record<string, unknown> | undefined) ?? {}
+  const irString = (key: string): string => {
+    if (key === 'look' || key === 'look_name') return typeof tsubasa[key] === 'string' ? (tsubasa[key] as string) : ''
+    return typeof ir[key] === 'string' ? (ir[key] as string) : ''
+  }
 
   // ---- 基础字段 ----
   const displayName = textInput(node.display_name ?? '', node.name)
@@ -123,7 +129,7 @@ export function openEditNode(api: ApiClient, node: NodeItem, onDone: (result: Ed
     credField.className = fields.length > 1 ? 'form-grid form-grid-2' : 'form-grid'
     credField.replaceChildren(...fields.map((key) => {
       const optional = ['http', 'socks5'].includes(protocol) ||
-        ['flow', 'obfs', 'obfs_password', 'preshared_key'].includes(key) || (key === 'cipher' && protocol === 'vmess')
+        ['flow', 'obfs', 'obfs_password', 'ports', 'look', 'look_name', 'preshared_key'].includes(key) || (key === 'cipher' && protocol === 'vmess')
       const initial = protocol === node.protocol ? irString(key) : ''
       const input = textInput(initial, optional ? '可选' : credentialLabels[key])
       input.required = !optional && !key.startsWith('local_address')

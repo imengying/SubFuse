@@ -56,6 +56,7 @@ fn protocol_supported(t: Target, protocol: &str) -> bool {
         "ss" | "vmess" | "trojan" | "vless" | "http" => true,
         "hysteria2" | "tuic" | "socks5" => !matches!(t, QuanX),
         "anytls" => matches!(t, Mihomo | SingBox | V2Ray | Loon),
+        "tsubasa" => matches!(t, Mihomo),
         "wireguard" => matches!(t, Mihomo | SingBox | Surge),
         _ => false,
     }
@@ -151,6 +152,22 @@ mod tests {
         assert!(check_support(Target::Loon, &n).is_none());
         assert_eq!(check_support(Target::Surge, &n), Some("unsupported_protocol"));
         assert_eq!(check_support(Target::QuanX, &n), Some("unsupported_protocol"));
+    }
+
+    #[test]
+    fn tsubasa_supported_on_mihomo_only() {
+        let n = NodeIR {
+            name: "TS".into(),
+            protocol: "tsubasa".into(),
+            server: "example.com".into(),
+            port: 15300,
+            password: "pw".into(),
+            ..Default::default()
+        };
+        assert!(check_support(Target::Mihomo, &n).is_none());
+        for target in [Target::SingBox, Target::V2Ray, Target::Surge, Target::Loon, Target::QuanX] {
+            assert_eq!(check_support(target, &n), Some("unsupported_protocol"));
+        }
     }
 
     #[test]

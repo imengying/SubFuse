@@ -181,6 +181,146 @@ pub fn render_proxy(out: &mut String, n: &NodeIR) {
                 push_num(out, ind, "min-idle-session", v);
             }
         }
+        "tsubasa" => {
+            if !n.ports.is_empty() {
+                push_scalar(out, ind, "ports", &n.ports);
+            }
+            push_scalar(out, ind, "password", &n.password);
+            if let Some(mtu) = n.mtu {
+                push_num(out, ind, "mtu", mtu);
+            }
+            if let Some(ts) = &n.tsubasa {
+                if let Some(v) = ts.paths {
+                    push_num(out, ind, "paths", v);
+                }
+                push_list(out, ind, "also", &ts.also);
+                push_list(out, ind, "servers", &ts.servers);
+                if !ts.keepalive.is_empty() {
+                    push_scalar(out, ind, "keepalive", &ts.keepalive);
+                }
+                if !ts.hop.is_empty() {
+                    push_scalar(out, ind, "hop", &ts.hop);
+                }
+                if !ts.window.is_empty() {
+                    push_scalar(out, ind, "window", &ts.window);
+                }
+                if !ts.policy.is_empty() {
+                    push_scalar(out, ind, "policy", &ts.policy);
+                }
+                if let Some(v) = ts.calibrate {
+                    push_bool(out, ind, "calibrate", v);
+                }
+                if !ts.calibrate_sizes.is_empty() {
+                    out.push_str(ind);
+                    out.push_str("calibrate-sizes:\n");
+                    for s in &ts.calibrate_sizes {
+                        out.push_str("      - ");
+                        out.push_str(&s.to_string());
+                        out.push('\n');
+                    }
+                }
+                if let Some(v) = ts.calibrate_min {
+                    push_num(out, ind, "calibrate-min", v);
+                }
+                if let Some(v) = ts.calibrate_max {
+                    push_num(out, ind, "calibrate-max", v);
+                }
+                if let Some(v) = ts.calibrate_repeat {
+                    push_num(out, ind, "calibrate-repeat", v);
+                }
+                if !ts.calibrate_timeout.is_empty() {
+                    push_scalar(out, ind, "calibrate-timeout", &ts.calibrate_timeout);
+                }
+                if !ts.calibrate_interval.is_empty() {
+                    push_scalar(out, ind, "calibrate-interval", &ts.calibrate_interval);
+                }
+                if let Some(v) = ts.pmtu {
+                    push_bool(out, ind, "pmtu", v);
+                }
+                if !ts.conn_window.is_empty() {
+                    push_scalar(out, ind, "conn-window", &ts.conn_window);
+                }
+                if !ts.stream_window.is_empty() {
+                    push_scalar(out, ind, "stream-window", &ts.stream_window);
+                }
+                if !ts.stream_send_buffer.is_empty() {
+                    push_scalar(out, ind, "stream-send-buffer", &ts.stream_send_buffer);
+                }
+                if !ts.max_rate.is_empty() {
+                    push_scalar(out, ind, "max-rate", &ts.max_rate);
+                }
+                if let Some(v) = ts.tail_repair {
+                    push_bool(out, ind, "tail-repair", v);
+                }
+                if let Some(v) = ts.reorder {
+                    push_bool(out, ind, "reorder", v);
+                }
+                if !ts.reorder_hold.is_empty() {
+                    push_scalar(out, ind, "reorder-hold", &ts.reorder_hold);
+                }
+                if let Some(v) = ts.reorder_depth {
+                    push_num(out, ind, "reorder-depth", v);
+                }
+                if let Some(v) = ts.cc {
+                    push_bool(out, ind, "cc", v);
+                }
+                if let Some(v) = ts.fec {
+                    push_bool(out, ind, "fec", v);
+                }
+                if let Some(v) = ts.fec_gen {
+                    push_num(out, ind, "fec-gen", v);
+                }
+                if !ts.fec_flush.is_empty() {
+                    push_scalar(out, ind, "fec-flush", &ts.fec_flush);
+                }
+                if let Some(v) = ts.fec_min {
+                    push_num(out, ind, "fec-min", v);
+                }
+                if let Some(v) = ts.fec_max {
+                    push_num(out, ind, "fec-max", v);
+                }
+                if !ts.fec_target.is_empty() {
+                    if ts.fec_target.parse::<f64>().is_ok() {
+                        out.push_str(ind);
+                        out.push_str("fec-target: ");
+                        out.push_str(&ts.fec_target);
+                        out.push('\n');
+                    } else {
+                        push_scalar(out, ind, "fec-target", &ts.fec_target);
+                    }
+                }
+                if !ts.fec_adapt.is_empty() {
+                    push_scalar(out, ind, "fec-adapt", &ts.fec_adapt);
+                }
+                if let Some(v) = ts.harq {
+                    push_bool(out, ind, "harq", v);
+                }
+                if let Some(v) = ts.obfs {
+                    push_bool(out, ind, "obfs", v);
+                }
+                if !ts.obfs_prefix.is_empty() {
+                    push_scalar(out, ind, "obfs-prefix", &ts.obfs_prefix);
+                }
+                if !ts.autotune.is_empty() {
+                    push_scalar(out, ind, "autotune", &ts.autotune);
+                }
+                if !ts.look.is_empty() {
+                    push_scalar(out, ind, "look", &ts.look);
+                }
+                if !ts.look_name.is_empty() {
+                    push_scalar(out, ind, "look-name", &ts.look_name);
+                }
+                if !ts.hello.is_empty() {
+                    push_scalar(out, ind, "hello", &ts.hello);
+                }
+                if let Some(v) = ts.renew_flows {
+                    push_bool(out, ind, "renew-flows", v);
+                }
+                if let Some(v) = ts.rests {
+                    push_bool(out, ind, "rests", v);
+                }
+            }
+        }
         "wireguard" => {
             push_scalar(out, ind, "private-key", &n.private_key);
             if !n.public_key.is_empty() {
@@ -232,8 +372,10 @@ pub fn render_proxy(out: &mut String, n: &NodeIR) {
         }
     }
 
-    render_tls(out, ind, &n.tls, n.protocol.as_str());
-    render_transport(out, ind, &n.transport);
+    if n.protocol != "tsubasa" {
+        render_tls(out, ind, &n.tls, n.protocol.as_str());
+        render_transport(out, ind, &n.transport);
+    }
 }
 
 fn render_tls(out: &mut String, ind: &str, tls: &Tls, protocol: &str) {
@@ -590,5 +732,64 @@ mod tests {
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].name, "节点 A");
         assert_eq!(parsed[1].name, "节点 B");
+    }
+
+    #[test]
+    fn tsubasa_renders_mihomo_yaml_and_roundtrips() {
+        let mut ts = crate::ir::TsubasaOpts::default();
+        ts.paths = Some(2);
+        ts.also = vec!["2001:db8::1".into(), "192.0.2.10:15301".into()];
+        ts.servers = vec!["backup.example.com:15300".into()];
+        ts.look = "quic".into();
+        ts.look_name = "www.cloudflare.com".into();
+        ts.hello = "browser".into();
+        ts.fec = Some(true);
+        ts.fec_target = "0.001".into();
+        let req = PlanRequest {
+            profile: ProfileSpec::default(),
+            nodes: vec![NodeSource {
+                node_key: "k-ts".into(),
+                ir: NodeIR {
+                    name: "Tsubasa 节点".into(),
+                    protocol: "tsubasa".into(),
+                    server: "ts.example.com".into(),
+                    port: 15300,
+                    ports: "443,8443-8445".into(),
+                    password: "secret-password".into(),
+                    mtu: Some(1452),
+                    udp: Some(true),
+                    tsubasa: Some(ts),
+                    ..Default::default()
+                },
+                source_name: "源A".into(),
+                source_id: 1,
+            }],
+            selections: vec![Selection {
+                node_key: "k-ts".into(),
+                position: 0,
+                name_override: None,
+            }],
+            groups: vec![],
+        };
+        let p = do_plan(&req);
+        let yaml = render_mihomo(&p, "ts");
+        assert!(yaml.contains("type: tsubasa"));
+        assert!(yaml.contains(r#"ports: "443,8443-8445""#));
+        assert!(yaml.contains("password: secret-password"));
+        assert!(yaml.contains("look: quic"));
+        assert!(yaml.contains("look-name: www.cloudflare.com"));
+        assert!(yaml.contains("hello: browser"));
+        assert!(yaml.contains("fec-target: 0.001"));
+        let (parsed, warnings) = crate::parse::yaml::parse_clash_yaml(&yaml);
+        assert!(warnings.is_empty(), "warnings: {warnings:?}");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].protocol, "tsubasa");
+        assert_eq!(parsed[0].ports, "443,8443-8445");
+        let parsed_ts = parsed[0].tsubasa.as_ref().unwrap();
+        assert_eq!(parsed_ts.look, "quic");
+        assert_eq!(parsed_ts.look_name, "www.cloudflare.com");
+        assert_eq!(parsed_ts.hello, "browser");
+        assert_eq!(parsed_ts.fec_target, "0.001");
+        assert_eq!(parsed_ts.also, vec!["2001:db8::1", "192.0.2.10:15301"]);
     }
 }

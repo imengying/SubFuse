@@ -145,7 +145,6 @@ export function renderPreview(
       statsHost?.replaceChildren(
         badge(`节点 ${view.result.stats.nodes}`, 'primary'),
         badge(`分组 ${view.result.stats.groups}`, 'ok'),
-        badge(view.result.content_type, 'default'),
       )
 
       const notices: HTMLElement[] = []

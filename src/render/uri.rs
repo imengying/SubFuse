@@ -251,6 +251,38 @@ pub fn share_link(n: &NodeIR) -> Option<String> {
                 name
             ))
         }
+        "tsubasa" => {
+            query_pair(&mut pairs, "ports", &n.ports);
+            if let Some(mtu) = n.mtu {
+                pairs.push(("mtu".into(), mtu.to_string()));
+            }
+            if let Some(ts) = &n.tsubasa {
+                if !ts.look.is_empty() {
+                    query_pair(&mut pairs, "look", &ts.look);
+                    query_pair(&mut pairs, "sni", &ts.look_name);
+                    query_pair(&mut pairs, "hello", &ts.hello);
+                } else if ts.obfs == Some(true) {
+                    pairs.push(("obfs".into(), "tls".into()));
+                }
+                if !ts.also.is_empty() {
+                    pairs.push(("also".into(), ts.also.join(",")));
+                }
+                if let Some(paths) = ts.paths {
+                    pairs.push(("paths".into(), paths.to_string()));
+                }
+                if ts.fec == Some(true) {
+                    pairs.push(("fec".into(), "1".into()));
+                }
+            }
+            Some(format!(
+                "tsubasa://{}@{}:{}{}#{}",
+                percent_encode(&n.password),
+                host,
+                n.port,
+                build_query(&pairs),
+                name
+            ))
+        }
         "socks5" => {
             let auth = if n.username.is_empty() && n.password.is_empty() {
                 String::new()
