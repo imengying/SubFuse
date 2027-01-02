@@ -134,8 +134,21 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
                   })
                   toast(`源已创建，已导入 ${imp.stats.added} 个节点`, 'success')
                 } else {
-                  await api.post('/api/sources', payload)
-                  toast('源已创建', 'success')
+                  const created = await api.post<{
+                    id: number
+                    refresh?: { ok: boolean; error?: string; stats?: { added: number; warnings: number } }
+                  }>('/api/sources', payload)
+                  if (created.refresh) {
+                    if (created.refresh.ok) {
+                      const added = created.refresh.stats?.added ?? 0
+                      const warn = created.refresh.stats?.warnings ? ` · ${created.refresh.stats.warnings} 条解析提示` : ''
+                      toast(`源已创建，已拉取 ${added} 个节点${warn}`, warn ? 'warning' : 'success')
+                    } else {
+                      toast(`源已创建，拉取失败：${created.refresh.error ?? '未知错误'}`, 'warning')
+                    }
+                  } else {
+                    toast('源已创建', 'success')
+                  }
                 }
               }
               await reload()
@@ -232,7 +245,7 @@ export function renderSources(api: ApiClient, state: AppState, reload: () => Pro
 
     const detail =
       source.kind === 'remote'
-        ? `${source.node_count} 个节点（失效 ${source.stale_count}）· 最近刷新 ${formatRelative(
+        ? `${source.node_count} 个节点 · 刷新时间 ${formatRelative(
             source.last_refresh_at,
           )} · 每 ${source.fetch_interval_minutes} 分钟`
         : `${source.node_count} 个节点 · 创建于 ${formatDateTime(source.created_at)}`

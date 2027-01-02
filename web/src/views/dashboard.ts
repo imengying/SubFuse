@@ -246,7 +246,7 @@ export function renderDashboard(
                   : 'status-dot dot-ok'
             const subLine =
               source.kind === 'remote'
-                ? `远端 · 每 ${source.fetch_interval_minutes} 分钟 · 最近刷新 ${formatRelative(source.last_refresh_at)}`
+                ? `远端 · 每 ${source.fetch_interval_minutes} 分钟 · 刷新时间 ${formatRelative(source.last_refresh_at)}`
                 : source.enabled === 0
                   ? '手工 · 已停用'
                   : '手工维护'

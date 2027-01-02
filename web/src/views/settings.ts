@@ -36,10 +36,7 @@ export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTM
     const statusHost = el('div', { attrs: { hidden: true } })
     const drawStatus = (state: string | undefined, warning: string | null | undefined): void => {
       statusHost.replaceChildren()
-      if (state === 'required') {
-        statusHost.hidden = false
-        statusHost.append(note('人机验证已启用', 'success'))
-      } else if (state === 'broken') {
+      if (state === 'broken') {
         statusHost.hidden = false
         statusHost.append(note(warning ?? 'Turnstile 密钥不完整，登录将被拒绝。', 'danger', { alert: true }))
       } else {
@@ -97,7 +94,7 @@ export function renderSettings(api: ApiClient, reload: () => Promise<void>): HTM
       } finally {
         saveButton.disabled = false
         clearSecret.disabled = !turnstile.has_secret
-        saveButton.textContent = '保存设置'
+        saveButton.textContent = '保存'
       }
     })
 

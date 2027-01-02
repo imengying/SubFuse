@@ -266,6 +266,33 @@ async function postSource(request: Request, env: Env): Promise<Response> {
   const input = sourceInput(await readJson<SourceBody>(request))
   const masterKey = requireMasterKey(env)
   const id = await createSource(env, masterKey, input)
+  if (input.kind === 'remote' && input.enabled) {
+    const source = await getSource(env, id)
+    if (source) {
+      const result = await refreshOneSource(env, source)
+      if (result.ok) await pregenerateProfiles(env, result.affectedProfileIds ?? [])
+      return json(
+        {
+          ok: true,
+          id,
+          refresh: result.ok
+            ? {
+                ok: true,
+                stats: {
+                  added: result.added ?? 0,
+                  updated: result.updated ?? 0,
+                  staled: result.staled ?? 0,
+                  restored: result.restored ?? 0,
+                  warnings: result.warnings ?? 0,
+                },
+                format: result.format ?? null,
+              }
+            : { ok: false, error: result.error ?? '抓取失败' },
+        },
+        201,
+      )
+    }
+  }
   return json({ ok: true, id }, 201)
 }
 

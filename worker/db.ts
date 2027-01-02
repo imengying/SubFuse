@@ -1180,7 +1180,7 @@ export const SETTING_SITE_NAME = 'site.name'
 
 export async function resolveAppName(env: Env): Promise<string> {
   const fromDb = await getSetting(env, SETTING_SITE_NAME)
-  return fromDb?.trim() || env.APP_NAME?.trim() || 'SubFuse'
+  return fromDb?.trim() || 'SubFuse'
 }
 
 export async function getSetting(env: Env, key: string): Promise<string | null> {

@@ -476,14 +476,19 @@ describe('SubFuse Worker 集成链路', () => {
       body: JSON.stringify({ name: '远端源', kind: 'remote', url: remoteUrl }),
     })
     expect(created.status).toBe(201)
-    const remoteId = (await json(created)).id
+    const createdBody = await json(created)
+    const remoteId = createdBody.id
+    expect(createdBody.refresh?.ok).toBe(true)
+    expect(createdBody.refresh?.stats?.added).toBe(3)
+    expect(createdBody.refresh?.format).toBe('uri')
+    expect(hits).toBe(1)
 
     const refreshed = await call(`/api/sources/${remoteId}/refresh`, { method: 'POST' })
     expect(refreshed.status).toBe(200)
     const payload = await json(refreshed)
-    expect(payload.stats.added).toBe(3)
+    expect(payload.stats.added).toBe(0)
     expect(payload.format).toBe('uri')
-    expect(hits).toBe(1)
+    expect(hits).toBe(2)
 
     const nodes = await json(await call(`/api/nodes?sourceId=${remoteId}`))
     expect(nodes.nodes.length).toBe(3)
@@ -497,10 +502,10 @@ describe('SubFuse Worker 集成链路', () => {
     expect(row?.url_enc).toBeUndefined()
     expect(row?.has_url).toBe(true)
 
-    // 审计表落一条成功记录
+    // 审计表落成功记录（首次拉取新增 3 个节点）
     const db = await mf.getD1Database('DB')
     const run = await db
-      .prepare('SELECT ok, added FROM refresh_runs WHERE source_id = ? ORDER BY id DESC LIMIT 1')
+      .prepare('SELECT ok, added FROM refresh_runs WHERE source_id = ? ORDER BY id ASC LIMIT 1')
       .bind(remoteId)
       .first<{ ok: number; added: number }>()
     expect(run?.ok).toBe(1)

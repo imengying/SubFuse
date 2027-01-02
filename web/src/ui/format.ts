@@ -12,14 +12,20 @@ export function formatBytes(value: number | undefined): string {
   return `${n.toFixed(unit === 0 ? 0 : 2)} ${units[unit]}`
 }
 
+export function formatDate(ms: number | null | undefined): string {
+  if (!ms) return '—'
+  const date = new Date(ms)
+  if (Number.isNaN(date.getTime())) return '—'
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
 export function formatDateTime(ms: number | null | undefined): string {
   if (!ms) return '—'
   const date = new Date(ms)
   if (Number.isNaN(date.getTime())) return '—'
   const pad = (n: number) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
-    date.getMinutes(),
-  )}`
+  return `${formatDate(ms)} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 export function formatRelative(ms: number | null | undefined): string {

@@ -36,7 +36,7 @@ export function createTestWorker(credentials: TestCredentials): Miniflare {
         config: {
           name: 'subfuse',
           compatibilityDate: '2026-10-01',
-          compatibilityFlags: ['no_nodejs_global_timers', 'global_fetch_strictly_public'],
+          compatibilityFlags: ['global_fetch_strictly_public'],
           manifest: {
             mainModule: 'index.js',
             modulesRoot: root,

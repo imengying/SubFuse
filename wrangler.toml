@@ -2,22 +2,18 @@
 #
 # SubFuse — Cloudflare Workers 配置
 # ============================================================================
-# 部署方式：Cloudflare Dashboard 连接 GitHub，推送即自动发布。
-#   1. Workers & Pages → Create → Workers → Connect to Git
-#        Build command : bun run build
-#        Deploy command: bun run deploy      ← 自动建库 + 迁移 + 发布
-#   2. Settings → Variables and Secrets（Secret）
-#        MASTER_KEY       openssl rand -hex 32
-#        ADMIN_USERNAME   登录用户名
-#        ADMIN_PASSWORD   登录密码
+# 连接 GitHub 自动部署：
+#   Build command : bun run build
+#   Deploy command: bun run deploy
+# 运行时 Secret（Settings → Variables and Secrets）：
+#   MASTER_KEY / ADMIN_USERNAME / ADMIN_PASSWORD
 # ============================================================================
 
 name = "subfuse"
-
 main = "worker/index.ts"
 
 compatibility_date = "2026-10-01"
-compatibility_flags = ["global_fetch_strictly_public", "no_nodejs_global_timers"]
+compatibility_flags = ["global_fetch_strictly_public"]
 
 workers_dev = false
 preview_urls = false
@@ -25,7 +21,6 @@ preview_urls = false
 [placement]
 mode = "smart"
 
-# 不写 database_id：wrangler 按 database_name 自动发现并绑定
 [[d1_databases]]
 binding = "DB"
 database_name = "subfuse"
@@ -34,7 +29,6 @@ migrations_dir = "migrations"
 [assets]
 directory = "./web/dist"
 binding = "ASSETS"
-# 静态资源（/、/favicon.svg、/assets/*）直出边缘；其余未命中路径（/<随机密钥>）交给 Worker 处理
 run_worker_first = ["/api/*", "/import/*"]
 
 [[ratelimits]]

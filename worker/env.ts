@@ -6,8 +6,6 @@ export interface Env {
   MASTER_KEY?: string
   ADMIN_USERNAME?: string
   ADMIN_PASSWORD?: string
-  APP_NAME?: string
-  LOG_LEVEL?: string
   RATE_LIMITER?: RateLimitBinding
   RATE_LIMITER_AUTH?: RateLimitBinding
 }

@@ -46,7 +46,6 @@ const checks: [string, boolean][] = [
   ['关闭默认 workers.dev 与预览域名', config.workers_dev === false && config.preview_urls === false],
   ['允许部署后再配置密钥（不写 secrets.required）', !config.secrets?.required?.length],
   ['仅公网出站', config.compatibility_flags?.includes('global_fetch_strictly_public') === true],
-  ['禁用 Node 定时器对象', config.compatibility_flags?.includes('no_nodejs_global_timers') === true],
   ['入口 worker/index.ts', config.main === 'worker/index.ts'],
   ['Cron 每 12 小时检查到期源', config.triggers?.crons?.includes('0 */12 * * *') === true],
   ['可观测性开启、关闭逐请求日志', config.observability?.logs?.enabled === true && config.observability?.logs?.invocation_logs === false],
@@ -57,7 +56,6 @@ const checks: [string, boolean][] = [
   ['未引入 regex（Unicode 表会撑大体积）', !cargoDeps.includes('regex')],
   ['未引入 serde_yaml（用确定性手写序列化器）', !cargoDeps.includes('serde_yaml')],
   ['未引入云厂商 SDK', !cargoDeps.some((d) => /^(aws-|aliyun|alibabacloud|tencentcloud)/.test(d))],
-  ['配置自检脚本自身存在', existsSync('scripts/check-config.ts')],
 ]
 
 for (const [name, passed] of checks) console.log(`${passed ? '✔' : '✘'} ${name}`)

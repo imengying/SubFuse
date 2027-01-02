@@ -55,17 +55,16 @@ afterEach(async () => {
 })
 
 async function source(content: string) {
-  const { id } = await api('/api/sources', {
+  upstream = content
+  const { id, refresh: initial } = await api('/api/sources', {
     kind: 'remote', name: '远端', url: 'https://example.com/feed', user_agent: 'CustomClient/1', fetch_interval_minutes: 30,
   })
+  expect(initial?.ok).toBe(true)
   const path = `/api/sources/${id}`
   const refresh = (text: string) => {
     upstream = text
     return request(`${path}/refresh`, {})
   }
-  const first = await refresh(content)
-  expect(first.status).toBe(200)
-  await first.arrayBuffer()
   const nodes = async () => (await api(`/api/nodes?sourceId=${id}`)).nodes
   return { id, path, refresh, nodes, key: (await nodes())[0].node_key as string }
 }
