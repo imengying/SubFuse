@@ -14,7 +14,7 @@ import { renderNodeGroups, type NodeGroupsViewState } from './views/node-groups'
 import { renderSubscriptions } from './views/subscriptions'
 import { renderPreview, type PreviewState } from './views/preview'
 import { renderSettings } from './views/settings'
-import type { AppState, NodeItem, ProfileBundle } from './types'
+import type { AppState, NodeItem } from './types'
 
 type PageId = 'dashboard' | 'sources' | 'nodes' | 'node-groups' | 'subscriptions' | 'preview' | 'settings'
 
@@ -118,8 +118,6 @@ export function bootApp(root: HTMLElement): void {
     for (const key of nodesView.selected) if (!current.has(key)) nodesView.selected.delete(key)
     if (!state.sources.some((source) => source.id === nodesView.sourceId)) nodesView.sourceId = 'all'
     if (nodesView.protocol && !nodes.some((n) => n.protocol === nodesView.protocol)) nodesView.protocol = ''
-    if (nodesView.protocol && !nodes.some((n) => n.protocol === nodesView.protocol)) nodesView.protocol = ''
-    if (nodesView.protocol && !nodes.some((n) => n.protocol === nodesView.protocol)) nodesView.protocol = ''
     if (nodesView.visible > nodes.length + 100) nodesView.visible = 100
   }
 
@@ -151,17 +149,6 @@ export function bootApp(root: HTMLElement): void {
     window.location.hash = `#/${next}`
     window.scrollTo({ top: 0, behavior: 'auto' })
     render({ animate: true, create })
-  }
-
-  function openPreview(profile: ProfileBundle): void {
-    previewView.profileId = profile.id
-    previewView.target = 'mihomo'
-    navigate('preview')
-  }
-
-  function openNodeGroups(profile: ProfileBundle): void {
-    nodeGroupsView.profileId = profile.id
-    navigate('node-groups')
   }
 
   function navCount(id: PageId): number | null {
@@ -322,7 +309,7 @@ export function bootApp(root: HTMLElement): void {
           navigate(next as PageId),
         )
       case 'subscriptions':
-        return renderSubscriptions(api, state, reload, openPreview, openNodeGroups, create)
+        return renderSubscriptions(api, state, reload, create)
       case 'preview':
         return renderPreview(api, state, previewView, (next) => navigate(next as PageId))
       case 'settings':

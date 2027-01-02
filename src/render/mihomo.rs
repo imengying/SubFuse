@@ -377,7 +377,10 @@ pub fn render_mihomo(plan: &PlanResponse, profile_name: &str) -> String {
     out.push_str("log-level: info\n");
     out.push('\n');
     out.push_str("proxies:\n");
-    for n in &plan.nodes {
+    for (i, n) in plan.nodes.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
         render_proxy(&mut out, &n.ir);
     }
     out.push('\n');
@@ -536,5 +539,56 @@ mod tests {
         let mut out = String::new();
         render_proxy(&mut out, &n);
         assert!(out.contains("    ech-opts:\n      enable: true\n      config: cfg\n"));
+    }
+
+    #[test]
+    fn separates_consecutive_proxies_with_blank_line_and_roundtrips() {
+        let req = PlanRequest {
+            profile: ProfileSpec::default(),
+            nodes: vec![
+                NodeSource {
+                    node_key: "k1".into(),
+                    ir: NodeIR {
+                        name: "节点 A".into(),
+                        protocol: "trojan".into(),
+                        server: "a.example.com".into(),
+                        port: 443,
+                        password: "pw1".into(),
+                        tls: Tls { enabled: true, ..Default::default() },
+                        ..Default::default()
+                    },
+                    source_name: "源A".into(),
+                    source_id: 1,
+                },
+                NodeSource {
+                    node_key: "k2".into(),
+                    ir: NodeIR {
+                        name: "节点 B".into(),
+                        protocol: "trojan".into(),
+                        server: "b.example.com".into(),
+                        port: 443,
+                        password: "pw2".into(),
+                        tls: Tls { enabled: true, ..Default::default() },
+                        ..Default::default()
+                    },
+                    source_name: "源A".into(),
+                    source_id: 1,
+                },
+            ],
+            selections: vec![
+                Selection { node_key: "k1".into(), position: 0, name_override: None },
+                Selection { node_key: "k2".into(), position: 1, name_override: None },
+            ],
+            groups: vec![],
+        };
+        let p = do_plan(&req);
+        let yaml = render_mihomo(&p, "多节点");
+        assert!(yaml.contains("proxies:\n  - name: 节点 A\n"));
+        assert!(yaml.contains("\n\n  - name: 节点 B\n"));
+        let (parsed, warnings) = crate::parse::yaml::parse_clash_yaml(&yaml);
+        assert!(warnings.is_empty(), "warnings: {warnings:?}");
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].name, "节点 A");
+        assert_eq!(parsed[1].name, "节点 B");
     }
 }

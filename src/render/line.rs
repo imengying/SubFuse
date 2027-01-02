@@ -1,4 +1,4 @@
-//! Surge / Loon 渲染器（完整配置 + 节点分组）。
+//! Surge / Loon / Quantumult X 渲染器。
 
 use crate::ir::NodeIR;
 use crate::resolve::{PlanResponse, ResolvedGroup};
@@ -368,6 +368,184 @@ pub fn render_loon(plan: &PlanResponse) -> String {
     out
 }
 
+fn quanx_host_port(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+fn quanx_node_line(n: &NodeIR) -> Option<String> {
+    let hp = quanx_host_port(&n.server, n.port);
+    let net = n.transport.network();
+    match n.protocol.as_str() {
+        "ss" => {
+            let mut line = format!("shadowsocks={hp}, method={}, password={}", n.cipher, n.password);
+            if n.plugin == "obfs-local" {
+                if let Some(obfs) = n.plugin_opts.get("obfs").or_else(|| n.plugin_opts.get("mode")) {
+                    line.push_str(&format!(", obfs={obfs}"));
+                }
+                if let Some(oh) = n.plugin_opts.get("obfs-host").or_else(|| n.plugin_opts.get("host")) {
+                    line.push_str(&format!(", obfs-host={oh}"));
+                }
+                if let Some(uri) = n.plugin_opts.get("uri").or_else(|| n.plugin_opts.get("path")) {
+                    line.push_str(&format!(", obfs-uri={uri}"));
+                }
+            }
+            if n.udp == Some(true) {
+                line.push_str(", udp-relay=true");
+            }
+            line.push_str(&format!(", tag={}", n.name));
+            Some(line)
+        }
+        "vmess" => {
+            let method = if n.cipher.is_empty() { "auto" } else { n.cipher.as_str() };
+            let mut line = format!("vmess={hp}, method={method}, password={}", n.uuid);
+            if net == "ws" {
+                let tls = n.tls.enabled;
+                line.push_str(if tls { ", obfs=wss" } else { ", obfs=ws" });
+                let obfs_host = if !n.transport.ws_host.is_empty() {
+                    n.transport.ws_host.as_str()
+                } else {
+                    n.tls.sni.as_str()
+                };
+                if !obfs_host.is_empty() {
+                    line.push_str(&format!(", obfs-host={obfs_host}"));
+                }
+                if !n.transport.ws_path.is_empty() {
+                    line.push_str(&format!(", obfs-uri={}", n.transport.ws_path));
+                }
+                if tls && n.tls.skip_cert_verify {
+                    line.push_str(", tls-verification=false");
+                }
+            } else if n.tls.enabled {
+                line.push_str(", obfs=over-tls");
+                if !n.tls.sni.is_empty() {
+                    line.push_str(&format!(", obfs-host={}", n.tls.sni));
+                }
+                if n.tls.skip_cert_verify {
+                    line.push_str(", tls-verification=false");
+                }
+            }
+            if n.udp == Some(true) {
+                line.push_str(", udp-relay=true");
+            }
+            line.push_str(&format!(", tag={}", n.name));
+            Some(line)
+        }
+        "trojan" => {
+            let mut line = format!("trojan={hp}, password={}", n.password);
+            if net == "ws" {
+                line.push_str(", obfs=wss");
+                let obfs_host = if !n.transport.ws_host.is_empty() {
+                    n.transport.ws_host.as_str()
+                } else {
+                    n.tls.sni.as_str()
+                };
+                if !obfs_host.is_empty() {
+                    line.push_str(&format!(", obfs-host={obfs_host}"));
+                }
+                if !n.transport.ws_path.is_empty() {
+                    line.push_str(&format!(", obfs-uri={}", n.transport.ws_path));
+                }
+            } else {
+                line.push_str(", over-tls=true");
+                if !n.tls.sni.is_empty() {
+                    line.push_str(&format!(", tls-host={}", n.tls.sni));
+                }
+            }
+            if n.tls.skip_cert_verify {
+                line.push_str(", tls-verification=false");
+            }
+            if n.udp == Some(true) {
+                line.push_str(", udp-relay=true");
+            }
+            line.push_str(&format!(", tag={}", n.name));
+            Some(line)
+        }
+        "vless" => {
+            let mut line = format!("vless={hp}, method=none, password={}", n.uuid);
+            if n.tls.is_reality() {
+                line.push_str(", obfs=over-tls");
+                if !n.tls.sni.is_empty() {
+                    line.push_str(&format!(", obfs-host={}", n.tls.sni));
+                }
+                line.push_str(&format!(", reality-base64-pubkey={}", n.tls.reality_public_key));
+                if !n.tls.reality_short_id.is_empty() {
+                    line.push_str(&format!(", reality-hex-shortid={}", n.tls.reality_short_id));
+                }
+                if !n.flow.is_empty() {
+                    line.push_str(&format!(", vless-flow={}", n.flow));
+                }
+            } else if net == "ws" {
+                let tls = n.tls.enabled;
+                line.push_str(if tls { ", obfs=wss" } else { ", obfs=ws" });
+                let obfs_host = if !n.transport.ws_host.is_empty() {
+                    n.transport.ws_host.as_str()
+                } else {
+                    n.tls.sni.as_str()
+                };
+                if !obfs_host.is_empty() {
+                    line.push_str(&format!(", obfs-host={obfs_host}"));
+                }
+                if !n.transport.ws_path.is_empty() {
+                    line.push_str(&format!(", obfs-uri={}", n.transport.ws_path));
+                }
+                if tls && n.tls.skip_cert_verify {
+                    line.push_str(", tls-verification=false");
+                }
+            } else if n.tls.enabled {
+                line.push_str(", obfs=over-tls");
+                if !n.tls.sni.is_empty() {
+                    line.push_str(&format!(", obfs-host={}", n.tls.sni));
+                }
+                if n.tls.skip_cert_verify {
+                    line.push_str(", tls-verification=false");
+                }
+                if !n.flow.is_empty() {
+                    line.push_str(&format!(", vless-flow={}", n.flow));
+                }
+            }
+            if n.udp == Some(true) {
+                line.push_str(", udp-relay=true");
+            }
+            line.push_str(&format!(", tag={}", n.name));
+            Some(line)
+        }
+        "http" => {
+            let mut line = format!("http={hp}");
+            if !n.username.is_empty() || !n.password.is_empty() {
+                line.push_str(&format!(", username={}, password={}", n.username, n.password));
+            }
+            if n.tls.enabled {
+                line.push_str(", over-tls=true");
+                if !n.tls.sni.is_empty() {
+                    line.push_str(&format!(", tls-host={}", n.tls.sni));
+                }
+                if n.tls.skip_cert_verify {
+                    line.push_str(", tls-verification=false");
+                }
+            }
+            line.push_str(&format!(", tag={}", n.name));
+            Some(line)
+        }
+        _ => None,
+    }
+}
+
+/// 渲染 Quantumult X 原生节点列表（`[server_remote]` / `[server_local]` 通用格式）。
+pub fn render_quanx(plan: &PlanResponse) -> String {
+    let mut out = String::new();
+    for n in &plan.nodes {
+        if let Some(line) = quanx_node_line(&n.ir) {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -513,5 +691,76 @@ mod tests {
             ..Default::default()
         };
         assert!(loon_node_line(&socks).unwrap().starts_with("S = SOCKS5, example.com, 1080"));
+    }
+
+    #[test]
+    fn quanx_renders_ss_vmess_trojan_vless_and_http() {
+        let p = plan_with_node();
+        let out = render_quanx(&p);
+        assert_eq!(out, "shadowsocks=example.com:8388, method=aes-256-gcm, password=pw, tag=SS节点\n");
+
+        let vless = NodeIR {
+            name: "QX-Reality".into(),
+            protocol: "vless".into(),
+            server: "example.com".into(),
+            port: 443,
+            uuid: "uuid-1".into(),
+            flow: "xtls-rprx-vision".into(),
+            tls: Tls {
+                enabled: true,
+                sni: "www.apple.com".into(),
+                reality_public_key: "PUBKEY".into(),
+                reality_short_id: "abcd".into(),
+                ..Default::default()
+            },
+            udp: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(
+            quanx_node_line(&vless).unwrap(),
+            "vless=example.com:443, method=none, password=uuid-1, obfs=over-tls, obfs-host=www.apple.com, reality-base64-pubkey=PUBKEY, reality-hex-shortid=abcd, vless-flow=xtls-rprx-vision, udp-relay=true, tag=QX-Reality"
+        );
+
+        let mut trojan_ws = NodeIR {
+            name: "QX-Trojan".into(),
+            protocol: "trojan".into(),
+            server: "2001:db8::1".into(),
+            port: 443,
+            password: "pw".into(),
+            tls: Tls { enabled: true, sni: "t.example.com".into(), skip_cert_verify: true, ..Default::default() },
+            ..Default::default()
+        };
+        trojan_ws.transport.network = "ws".into();
+        trojan_ws.transport.ws_path = "/ws".into();
+        trojan_ws.transport.ws_host = "cdn.example.com".into();
+        assert_eq!(
+            quanx_node_line(&trojan_ws).unwrap(),
+            "trojan=[2001:db8::1]:443, password=pw, obfs=wss, obfs-host=cdn.example.com, obfs-uri=/ws, tls-verification=false, tag=QX-Trojan"
+        );
+
+        let https = NodeIR {
+            name: "QX-HTTPS".into(),
+            protocol: "http".into(),
+            server: "proxy.example.com".into(),
+            port: 8443,
+            username: "u".into(),
+            password: "p".into(),
+            tls: Tls { enabled: true, sni: "proxy.example.com".into(), ..Default::default() },
+            ..Default::default()
+        };
+        assert_eq!(
+            quanx_node_line(&https).unwrap(),
+            "http=proxy.example.com:8443, username=u, password=p, over-tls=true, tls-host=proxy.example.com, tag=QX-HTTPS"
+        );
+
+        let hy2 = NodeIR {
+            name: "HY2".into(),
+            protocol: "hysteria2".into(),
+            server: "example.com".into(),
+            port: 443,
+            password: "pw".into(),
+            ..Default::default()
+        };
+        assert!(quanx_node_line(&hy2).is_none());
     }
 }

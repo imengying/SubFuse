@@ -134,7 +134,7 @@ fn reserved_names() -> BTreeSet<String> {
 
 fn output_name(raw: &str, target: Target, group: bool) -> String {
     let mut name = raw.trim().replace(['\r', '\n'], " ");
-    if matches!(target, Target::Surge | Target::Loon) {
+    if matches!(target, Target::Surge | Target::Loon | Target::QuanX) {
         name = name.replace(',', "，").replace('=', "＝");
     } else if group && target == Target::Mihomo {
         // MATCH 以逗号分隔字段，YAML 转义不能改变规则内部的语法。

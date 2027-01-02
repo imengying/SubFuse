@@ -1243,6 +1243,12 @@ button[aria-current='page'] .nav-icon-filled {
   tab-size: 2;
 }
 
+.code-panel-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
 .preview-body {
   transition: opacity 120ms ease;
 }

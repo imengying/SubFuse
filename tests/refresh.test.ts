@@ -219,6 +219,22 @@ test('Surge 支持 VLESS REALITY+Vision；目标格式过滤掉所有节点时�
   const pAny = await bind([anytlsSrc.key])
   expect((await pAny.sub('surge')).status).toBe(422)
   expect((await pAny.preview('surge')).filtered).toHaveLength(1)
+
+  const v2Vless = await pVless.sub('v2ray')
+  expect(v2Vless.status).toBe(200)
+  expect(Buffer.from(await v2Vless.text(), 'base64').toString('utf8')).toContain('vless://')
+
+  const v2Any = await pAny.sub('v2ray')
+  expect(v2Any.status).toBe(200)
+  expect(Buffer.from(await v2Any.text(), 'base64').toString('utf8')).toContain('anytls://')
+
+  const qxVless = await pVless.sub('quanx')
+  expect(qxVless.status).toBe(200)
+  const qxText = await qxVless.text()
+  expect(qxText).toContain('vless=')
+  expect(qxText).toContain('reality-base64-pubkey=PUBKEY')
+  expect((await pAny.sub('quanx')).status).toBe(422)
+  expect((await pAny.preview('quanx')).filtered).toHaveLength(1)
 })
 
 test('批量停用可逆，恢复后仍保留组内设置', async () => {

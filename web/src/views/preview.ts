@@ -8,10 +8,12 @@ import { copyText } from '../ui/clipboard'
 import type { AppState, PreviewResult } from '../types'
 
 const TARGETS = [
-  { value: 'mihomo', label: 'mihomo / Clash' },
+  { value: 'mihomo', label: 'Clash' },
   { value: 'singbox', label: 'sing-box' },
+  { value: 'v2ray', label: '小火箭 / v2rayN' },
   { value: 'surge', label: 'Surge' },
   { value: 'loon', label: 'Loon' },
+  { value: 'quanx', label: 'Quantumult X' },
 ] as const
 
 export interface PreviewState {
@@ -50,7 +52,7 @@ export function renderPreview(
     refreshButton.disabled = !hasProfiles || busy
     refreshButton.setAttribute('aria-busy', busy ? 'true' : 'false')
     const labelSpan = refreshButton.querySelector('span')
-    if (labelSpan) labelSpan.textContent = busy ? '加载中…' : '刷新预览'
+    if (labelSpan) labelSpan.textContent = busy ? '加载中…' : '刷新'
   }
 
   const ensureResultShell = (): void => {
@@ -86,9 +88,11 @@ export function renderPreview(
             const ext =
               view.target === 'singbox'
                 ? 'json'
-                : view.target === 'surge' || view.target === 'loon'
-                  ? 'conf'
-                  : 'yaml'
+                : view.target === 'mihomo'
+                  ? 'yaml'
+                  : view.target === 'v2ray'
+                    ? 'txt'
+                    : 'conf'
             link.download = `${profile?.name ?? 'config'}.${ext}`
             link.click()
             URL.revokeObjectURL(link.href)
@@ -169,6 +173,7 @@ export function renderPreview(
         noticesHost.hidden = notices.length === 0
       }
       if (codeEl) {
+        codeEl.classList.toggle('code-panel-wrap', view.target === 'v2ray')
         codeEl.textContent = view.result.content
       }
       return

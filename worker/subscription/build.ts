@@ -35,9 +35,12 @@ export interface ResolvedGroupInput {
   members: string[]
 }
 
-/** 产物变体的缓存键：target */
+/** 渲染格式版本：渲染输出结构变化时递增，自动淘汰旧缓存产物 */
+const RENDER_FORMAT_VERSION = 'r2'
+
+/** 产物变体的缓存键：渲染格式版本 + target */
 export function variantKey(target: string): string {
-  return target.toLowerCase()
+  return `${RENDER_FORMAT_VERSION}:${target.toLowerCase()}`
 }
 
 export interface LoadedNode {

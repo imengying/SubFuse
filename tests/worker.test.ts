@@ -252,6 +252,7 @@ describe('SubFuse Worker 集成链路', () => {
     const body = await res.text()
     expect(body).toContain('proxies:')
     expect(body).toContain('  - name: HK Node\n    type: vless\n')
+    expect(body).toContain('\n\n  - name: JP Node\n    type: trojan\n')
     expect(body).toContain('proxy-groups:')
     expect(body).toContain('全部节点')
 
@@ -276,7 +277,7 @@ describe('SubFuse Worker 集成链路', () => {
     expect(cfg.route?.default_domain_resolver).toBe('dns_local')
   })
 
-  test('UA 识别 Surge 输出 VLESS REALITY 配置，Loon 正常输出', async () => {
+  test('UA 自动识别 Surge、Loon、Shadowrocket / v2rayN 与 Quantumult X', async () => {
     const surge = await call(`/${profileToken}`, { headers: { 'user-agent': 'Surge iOS/3200' } })
     expect(surge.status).toBe(200)
     const surgeBody = await surge.text()
@@ -287,6 +288,23 @@ describe('SubFuse Worker 集成链路', () => {
     const loon = await call(`/${profileToken}`, { headers: { 'user-agent': 'Loon/3.0' } })
     expect(loon.status).toBe(200)
     expect(await loon.text()).toContain('[Proxy]')
+
+    const sr = await call(`/${profileToken}`, { headers: { 'user-agent': 'Shadowrocket/2265' } })
+    expect(sr.status).toBe(200)
+    const srDecoded = Buffer.from(await sr.text(), 'base64').toString('utf8')
+    expect(srDecoded).toContain('vless://')
+    expect(srDecoded).toContain('trojan://')
+
+    const v2n = await call(`/${profileToken}`, { headers: { 'user-agent': 'v2rayN/7.14.0' } })
+    expect(v2n.status).toBe(200)
+    expect(Buffer.from(await v2n.text(), 'base64').toString('utf8')).toBe(srDecoded)
+
+    const qx = await call(`/${profileToken}`, { headers: { 'user-agent': 'Quantumult%20X/1.5.5' } })
+    expect(qx.status).toBe(200)
+    const qxBody = await qx.text()
+    expect(qxBody).toContain('vless=')
+    expect(qxBody).toContain('obfs=wss')
+    expect(qxBody).toContain('trojan=')
   })
 
   test('未知 token 返回 404', async () => {

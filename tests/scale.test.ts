@@ -8,6 +8,7 @@
  *   4. `/s/:code` 与 `/sub/:token` 输出同一份配置；轮换/吊销后旧码失效
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { variantKey } from '../worker/subscription/build'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Miniflare } from 'miniflare'
@@ -157,7 +158,7 @@ describe('规模化与预生成产物', () => {
     const row = (artifacts.results ?? [])[0]
     expect(row).toBeTruthy()
     expect(row?.node_count).toBe(500)
-    expect(row?.variant).toBe('mihomo')
+    expect(row?.variant).toBe(variantKey('mihomo'))
     expect(Number(row?.bytes ?? 0)).toBeGreaterThan(100_000)
   }, 120_000)
 

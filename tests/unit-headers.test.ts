@@ -54,11 +54,19 @@ describe('subscription headers', () => {
 describe('client UA detection', () => {
   test('detects targets', () => {
     expect(detectTargetFromUa('clash-verge/1.0')).toBe('mihomo')
+    expect(detectTargetFromUa('FlClash/0.8')).toBe('mihomo')
+    expect(detectTargetFromUa('Egern/2.0')).toBe('mihomo')
     expect(detectTargetFromUa('sing-box 1.14.0')).toBe('singbox')
+    expect(detectTargetFromUa('Karing/1.1')).toBe('singbox')
+    expect(detectTargetFromUa('Hiddify/2.0')).toBe('singbox')
     expect(detectTargetFromUa('Surge iOS/3000')).toBe('surge')
     expect(detectTargetFromUa('Loon/2.0')).toBe('loon')
-    expect(detectTargetFromUa('Shadowrocket/2000')).toBe('mihomo')
-    expect(detectTargetFromUa('Hiddify/2.0')).toBe('singbox')
+    expect(detectTargetFromUa('Quantumult%20X/1.5.5')).toBe('quanx')
+    expect(detectTargetFromUa('Shadowrocket/2000')).toBe('v2ray')
+    expect(detectTargetFromUa('v2rayN/7.14.0')).toBe('v2ray')
+    expect(detectTargetFromUa('v2rayNG/1.9.0')).toBe('v2ray')
+    expect(detectTargetFromUa('V2Box/5.0')).toBe('v2ray')
+    expect(detectTargetFromUa('Streisand/1.6')).toBe('v2ray')
     expect(detectTargetFromUa('curl/8.0')).toBeNull()
   })
 
@@ -90,8 +98,21 @@ describe('import targets', () => {
     expect(sanitizeName('x'.repeat(200)).length).toBe(80)
   })
 
+  test('v2rayng and quanx deep links are well-formed', () => {
+    const v2 = buildImportDeepLink('v2rayng', { url: 'https://example.com/x?target=v2ray', name: '主力' })
+    expect(v2).toStartWith('v2rayng://install-sub?url=')
+    expect(v2).toContain('&name=')
+
+    const qx = buildImportDeepLink('quanx', { url: 'https://example.com/x?target=quanx', name: '主力,A' })
+    expect(qx).toStartWith('quantumult-x:///add-resource?remote-resource=')
+    const decoded = JSON.parse(decodeURIComponent(qx.split('remote-resource=')[1]))
+    expect(decoded.server_remote).toEqual(['https://example.com/x?target=quanx, tag=主力，A'])
+  })
+
   test('targetToSubTarget maps correctly', () => {
-    expect(targetToSubTarget('shadowrocket')).toBe('mihomo')
+    expect(targetToSubTarget('shadowrocket')).toBe('v2ray')
+    expect(targetToSubTarget('v2rayng')).toBe('v2ray')
+    expect(targetToSubTarget('quanx')).toBe('quanx')
     expect(targetToSubTarget('clash')).toBe('mihomo')
     expect(targetToSubTarget('singbox')).toBe('singbox')
   })

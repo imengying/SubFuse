@@ -5,10 +5,12 @@
 export type ImportTargetId =
   | 'clash'
   | 'mihomo'
-  | 'shadowrocket'
   | 'singbox'
+  | 'shadowrocket'
+  | 'v2rayng'
   | 'surge'
   | 'loon'
+  | 'quanx'
 
 export interface ImportTarget {
   id: ImportTargetId
@@ -19,9 +21,11 @@ export const IMPORT_TARGETS: readonly ImportTarget[] = [
   { id: 'clash', label: 'Clash / Mihomo' },
   { id: 'mihomo', label: 'Mihomo Party' },
   { id: 'singbox', label: 'sing-box' },
+  { id: 'shadowrocket', label: 'Shadowrocket' },
+  { id: 'v2rayng', label: 'v2rayNG' },
   { id: 'surge', label: 'Surge' },
   { id: 'loon', label: 'Loon' },
-  { id: 'shadowrocket', label: 'Shadowrocket' },
+  { id: 'quanx', label: 'Quantumult X' },
 ]
 
 const IDS = new Set<string>(IMPORT_TARGETS.map((t) => t.id))
@@ -55,7 +59,8 @@ export interface ImportDeepLinkOptions {
 
 export function buildImportDeepLink(target: ImportTargetId, options: ImportDeepLinkOptions): string {
   const url = encodeURIComponent(options.url)
-  const name = encodeURIComponent(sanitizeName(options.name))
+  const cleanName = sanitizeName(options.name)
+  const name = encodeURIComponent(cleanName)
   switch (target) {
     case 'clash':
       return `clash://install-config?url=${url}`
@@ -63,12 +68,19 @@ export function buildImportDeepLink(target: ImportTargetId, options: ImportDeepL
       return `mihomo://install-config?url=${url}&name=${name}`
     case 'shadowrocket':
       return `shadowrocket://add/sub://${toBase64(options.url)}?remark=${name}`
+    case 'v2rayng':
+      return `v2rayng://install-sub?url=${url}&name=${name}`
     case 'singbox':
       return `sing-box://import-remote-profile?url=${url}#${name}`
     case 'surge':
       return `surge://install-config?url=${url}`
     case 'loon':
       return `loon://import?url=${url}`
+    case 'quanx': {
+      const tag = cleanName.replace(/,/g, '，') || 'SubFuse'
+      const payload = JSON.stringify({ server_remote: [`${options.url}, tag=${tag}`] })
+      return `quantumult-x:///add-resource?remote-resource=${encodeURIComponent(payload)}`
+    }
   }
 }
 
@@ -77,13 +89,17 @@ export function targetToSubTarget(target: ImportTargetId): string {
   switch (target) {
     case 'clash':
     case 'mihomo':
-    case 'shadowrocket':
       return 'mihomo'
     case 'singbox':
       return 'singbox'
+    case 'shadowrocket':
+    case 'v2rayng':
+      return 'v2ray'
     case 'surge':
       return 'surge'
     case 'loon':
       return 'loon'
+    case 'quanx':
+      return 'quanx'
   }
 }

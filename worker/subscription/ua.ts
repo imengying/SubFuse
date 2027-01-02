@@ -11,8 +11,11 @@ export function detectTargetFromUa(ua: string | null | undefined): string | null
     lower.includes('sing-box') ||
     lower.includes('sfa/') ||
     lower.includes('sfi/') ||
+    lower.includes('sfm/') ||
+    lower.includes('sft/') ||
     lower.includes('nekobox') ||
-    lower.includes('hiddify')
+    lower.includes('hiddify') ||
+    lower.includes('karing')
   ) {
     return 'singbox'
   }
@@ -21,12 +24,27 @@ export function detectTargetFromUa(ua: string | null | undefined): string | null
     lower.includes('mihomo') ||
     lower.includes('stash') ||
     lower.includes('flclash') ||
-    lower.includes('shadowrocket')
+    lower.includes('nyanpasu') ||
+    lower.includes('egern')
   ) {
     return 'mihomo'
   }
   if (lower.includes('surge')) return 'surge'
   if (lower.includes('loon')) return 'loon'
+  if (lower.includes('quantumult')) return 'quanx'
+  if (
+    lower.includes('shadowrocket') ||
+    lower.includes('v2rayn') ||
+    lower.includes('v2rayng') ||
+    lower.includes('v2box') ||
+    lower.includes('streisand') ||
+    lower.includes('foxray') ||
+    lower.includes('nekoray') ||
+    lower.includes('passwall') ||
+    lower.includes('v2raya')
+  ) {
+    return 'v2ray'
+  }
   return null
 }
 

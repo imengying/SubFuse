@@ -22,8 +22,6 @@ export function renderSubscriptions(
   api: ApiClient,
   state: AppState,
   reload: () => Promise<void>,
-  openPreview: (profile: ProfileBundle) => void,
-  openNodeGroups: (profile: ProfileBundle) => void,
   create = false,
 ): HTMLElement {
   const openEditor = (profile: ProfileBundle | null) => {
@@ -107,24 +105,6 @@ export function renderSubscriptions(
           },
         },
         icon(ICONS.copy, 18),
-      ),
-      el(
-        'button',
-        {
-          class: 'icon-act',
-          attrs: { type: 'button', title: '配置预览', 'aria-label': `预览 ${profile.name}` },
-          on: { click: () => openPreview(profile) },
-        },
-        icon(ICONS.eye, 18),
-      ),
-      el(
-        'button',
-        {
-          class: 'icon-act',
-          attrs: { type: 'button', title: '管理节点分组', 'aria-label': `管理 ${profile.name} 节点分组` },
-          on: { click: () => openNodeGroups(profile) },
-        },
-        icon(ICONS.folder, 18),
       ),
       el(
         'button',

@@ -1,8 +1,9 @@
-//! 渲染分发：按目标客户端输出完整配置。
+//! 渲染分发：按目标客户端输出配置。
 
 pub mod line;
 pub mod mihomo;
 pub mod singbox;
+pub mod uri;
 
 use crate::capability::Target;
 use crate::resolve::{PlanResponse, RenderRequest, RenderResponse, RenderStats, plan};
@@ -12,8 +13,10 @@ pub fn render_plan(plan: &PlanResponse, target: Target, profile_name: &str) -> (
     let content = match target {
         Target::Mihomo => mihomo::render_mihomo(plan, profile_name),
         Target::SingBox => singbox::render_singbox_text(plan),
+        Target::V2Ray => uri::render_base64(plan),
         Target::Surge => line::render_surge(plan),
         Target::Loon => line::render_loon(plan),
+        Target::QuanX => line::render_quanx(plan),
     };
     (content_type, content)
 }
@@ -77,7 +80,7 @@ mod tests {
 
     #[test]
     fn dispatches_all_targets() {
-        for target in ["mihomo", "singbox", "surge", "loon"] {
+        for target in ["mihomo", "singbox", "v2ray", "surge", "loon", "quanx"] {
             let r = render(request(target, "trojan"));
             assert!(r.ok);
             assert!(!r.content.is_empty(), "target {target} produced empty content");
@@ -92,15 +95,23 @@ mod tests {
             render(request("singbox", "trojan")).content_type,
             "application/json; charset=utf-8"
         );
-        assert_eq!(render(request("surge", "trojan")).content_type, "text/plain; charset=utf-8");
+        for target in ["v2ray", "surge", "loon", "quanx"] {
+            assert_eq!(render(request(target, "trojan")).content_type, "text/plain; charset=utf-8");
+        }
     }
 
     #[test]
-    fn singbox_1_14_supports_anytls() {
-        let req = request("singbox", "anytls");
-        let r = render(req);
-        assert!(r.ok);
-        assert!(r.filtered.is_empty());
-        assert!(r.content.contains("\"type\": \"anytls\""));
+    fn singbox_1_14_and_v2ray_support_anytls() {
+        for target in ["singbox", "v2ray"] {
+            let r = render(request(target, "anytls"));
+            assert!(r.ok);
+            assert!(r.filtered.is_empty());
+            assert_eq!(r.stats.nodes, 1);
+        }
+        let sb = render(request("singbox", "anytls"));
+        assert!(sb.content.contains("\"type\": \"anytls\""));
+        let v2 = render(request("v2ray", "anytls"));
+        let decoded = String::from_utf8(crate::util::b64_decode_lenient(&v2.content).unwrap()).unwrap();
+        assert!(decoded.starts_with("anytls://pw@example.com:443"));
     }
 }
